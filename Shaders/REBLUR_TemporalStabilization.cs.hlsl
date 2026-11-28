@@ -1,3 +1,4 @@
+// This software contains source code provided by NVIDIA Corporation.
 /*
 Copyright (c) 2022, NVIDIA CORPORATION. All rights reserved.
 
@@ -93,7 +94,7 @@ NRD_EXPORT void NRD_CS_MAIN( NRD_CS_MAIN_ARGS )
     uint bits;
     bool smbAllowCatRom;
     REBLUR_DATA1_TYPE data1 = UnpackData1( NRD_SURFACE( gIn_Data1, pixelPos ) );
-    float2 data2 = UnpackData2( NRD_SURFACE( gIn_Data2, pixelPos ), bits, smbAllowCatRom );
+    float2 data2 = UnpackData2( DATA2_LOAD( pixelPos ), bits, smbAllowCatRom );
 
     // Surface motion footprint
     Filtering::Bilinear smbBilinearFilter = Filtering::GetBilinearFilter( smbPixelUv, gRectSizePrev );

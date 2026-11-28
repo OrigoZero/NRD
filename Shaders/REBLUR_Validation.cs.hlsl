@@ -1,3 +1,4 @@
+// This software contains source code provided by NVIDIA Corporation.
 /*
 Copyright (c) 2022, NVIDIA CORPORATION. All rights reserved.
 
@@ -15,6 +16,16 @@ license agreement from NVIDIA CORPORATION is strictly prohibited.
 #include "REBLUR_Validation.resources.hlsli"
 
 #include "Common.hlsli"
+
+#ifdef NRD_WGSL
+    // The overlay accumulates in place, and WebGPU reads a storage texture back only for the 32-bit single channel formats,
+    // so the WebGPU-core profile keeps the four 8-bit channels packed in one "r32uint" texel
+    #define VALIDATION_LOAD( pos ) Zero_UnpackRgba8( gOut_Validation[ pos ] )
+    #define VALIDATION_STORE( pos, value ) gOut_Validation[ pos ] = Zero_PackRgba8( value )
+#else
+    #define VALIDATION_LOAD( pos ) NRD_SURFACE( gOut_Validation, pos )
+    #define VALIDATION_STORE( pos, value ) NRD_SURFACE( gOut_Validation, pos ) = value
+#endif
 
 #undef NRD_HAS_SPEC
 #define NRD_HAS_SPEC 1 // see "UnpackData2"
@@ -42,7 +53,7 @@ NRD_EXPORT void NRD_CS_MAIN( NRD_CS_MAIN_ARGS )
 
     if( gResetHistory != 0 )
     {
-        NRD_SURFACE( gOut_Validation, pixelPos ) = 0;
+        VALIDATION_STORE( pixelPos, 0 );
         return;
     }
 
@@ -71,7 +82,7 @@ NRD_EXPORT void NRD_CS_MAIN( NRD_CS_MAIN_ARGS )
 
     uint bits;
     bool smbAllowCatRom;
-    float2 data2 = UnpackData2( NRD_SURFACE( gIn_Data2, uint2( viewportUv * gRectSize ) ), bits, smbAllowCatRom );
+    float2 data2 = UnpackData2( DATA2_LOAD( uint2( viewportUv * gRectSize ) ), bits, smbAllowCatRom );
 
     float3 N = normalAndRoughness.xyz;
     float roughness = normalAndRoughness.w;
@@ -85,7 +96,7 @@ NRD_EXPORT void NRD_CS_MAIN( NRD_CS_MAIN_ARGS )
 
     uint4 textState = Text::Init( pixelPos, uint2( viewportId * gRectSize * VIEWPORT_SIZE + OFFSET ), 1 );
 
-    float4 result = NRD_SURFACE( gOut_Validation, pixelPos );
+    float4 result = VALIDATION_LOAD( pixelPos );
 
     if( viewportIndex == 4 )
     {
@@ -370,5 +381,5 @@ NRD_EXPORT void NRD_CS_MAIN( NRD_CS_MAIN_ARGS )
     }
 
     // Output
-    NRD_SURFACE( gOut_Validation, pixelPos ) = result;
+    VALIDATION_STORE( pixelPos, result );
 }

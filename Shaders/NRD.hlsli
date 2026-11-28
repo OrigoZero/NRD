@@ -1,3 +1,4 @@
+// This software contains source code provided by NVIDIA Corporation.
 /*
 Copyright (c) 2022, NVIDIA CORPORATION. All rights reserved.
 
@@ -77,6 +78,15 @@ NOISY INPUTS:
 
 #include "NRDConfig.hlsli"
 
+// The Zero fork's WebGPU-core profile: HLSL compiled by Slang to WGSL (see Zero/README.md).
+#ifdef NRD_WGSL
+    #include "../Zero/Shaders/Zero_WGSL.hlsli"
+#endif
+
+#ifndef NRD_SAMPLE_LINEAR
+    #define NRD_SAMPLE_LINEAR( tex, uv )                                                tex.SampleLevel( gLinearClamp, uv, 0 )
+#endif
+
 // Bindings
 #define NRD_CONSTANT_BUFFER_REGISTER_INDEX                                              0
 
@@ -151,7 +161,12 @@ NOISY INPUTS:
     #define NRD_INPUTS_END
 
     #define NRD_OUTPUTS_START
-    #define NRD_OUTPUT( type, dataType, name, reg, binding, policy )                    NRD_FORMAT_UNKNOWN type<dataType> name : register( NRD_MERGE_TOKENS( reg, binding ), NRD_MERGE_TOKENS( space, NRD_RESOURCES_SPACE_INDEX ) ); NRD_DECLARE_RESOURCE( name, policy )
+    #ifdef NRD_WGSL
+        // Write-only storage texture of the format the generator states for this register (see Zero_WGSL.hlsli)
+        #define NRD_OUTPUT( type, dataType, name, reg, binding, policy )                NRD_ZERO_STORAGE_OUTPUT( dataType, name, reg, binding ) NRD_DECLARE_RESOURCE( name, policy )
+    #else
+        #define NRD_OUTPUT( type, dataType, name, reg, binding, policy )                    NRD_FORMAT_UNKNOWN type<dataType> name : register( NRD_MERGE_TOKENS( reg, binding ), NRD_MERGE_TOKENS( space, NRD_RESOURCES_SPACE_INDEX ) ); NRD_DECLARE_RESOURCE( name, policy )
+    #endif
     #define NRD_OUTPUTS_END
 
     #define NRD_SAMPLERS_START

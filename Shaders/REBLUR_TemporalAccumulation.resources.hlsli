@@ -1,3 +1,4 @@
+// This software contains source code provided by NVIDIA Corporation.
 /*
 Copyright (c) 2022, NVIDIA CORPORATION. All rights reserved.
 
@@ -7,6 +8,16 @@ and any modifications thereto. Any use, reproduction, disclosure or
 distribution of this software and related documentation without an express
 license agreement from NVIDIA CORPORATION is strictly prohibited.
 */
+
+// WebGPU allows 4 storage textures a shader. The WebGPU-core profile keeps "Data2", a 32-bit word a pixel that only the
+// stabilization pass reads, in a storage buffer of the resource's size, row by row, instead of in a storage texture.
+#ifdef NRD_WGSL
+    #define NRD_OUTPUT_DATA2( reg, binding ) NRD_ZERO_BUFFER_OUTPUT( gOut_Data2, reg, binding )
+    #define DATA2_STORE( pos, value ) gOut_Data2[ NRD_ZERO_BUFFER_PIXEL( pos ) ] = value
+#else
+    #define NRD_OUTPUT_DATA2( reg, binding ) NRD_OUTPUT( RWTexture2D, uint, gOut_Data2, reg, binding, NRD_RESOURCE_TRANSIENT )
+    #define DATA2_STORE( pos, value ) NRD_SURFACE( gOut_Data2, pos ) = value
+#endif
 
 NRD_CONSTANTS_START( REBLUR_TemporalAccumulationConstants )
     REBLUR_SHARED_CONSTANTS
@@ -79,7 +90,7 @@ NRD_OUTPUTS_START
         NRD_OUTPUT( RWTexture2D, REBLUR_FAST_TYPE, gOut_SpecFast, u, 4, NRD_RESOURCE_TRANSIENT )
         NRD_OUTPUT( RWTexture2D, float, gOut_SpecHitDistForTracking, u, 5, NRD_RESOURCE_PERMANENT )
         #if( NRD_MODE != NRD_MODE_OCCLUSION )
-            NRD_OUTPUT( RWTexture2D, uint, gOut_Data2, u, 6, NRD_RESOURCE_TRANSIENT )
+            NRD_OUTPUT_DATA2( u, 6 )
         #endif
         #if( NRD_MODE == NRD_MODE_SH )
             NRD_OUTPUT( RWTexture2D, REBLUR_SH_TYPE, gOut_DiffSh, u, 7, NRD_RESOURCE_TRANSIENT )
@@ -89,7 +100,7 @@ NRD_OUTPUTS_START
         NRD_OUTPUT( RWTexture2D, REBLUR_TYPE, gOut_Diff, u, 1, NRD_RESOURCE_TRANSIENT )
         NRD_OUTPUT( RWTexture2D, REBLUR_FAST_TYPE, gOut_DiffFast, u, 2, NRD_RESOURCE_TRANSIENT )
         #if( NRD_MODE != NRD_MODE_OCCLUSION )
-            NRD_OUTPUT( RWTexture2D, uint, gOut_Data2, u, 3, NRD_RESOURCE_TRANSIENT )
+            NRD_OUTPUT_DATA2( u, 3 )
         #endif
         #if( NRD_MODE == NRD_MODE_SH )
             NRD_OUTPUT( RWTexture2D, REBLUR_SH_TYPE, gOut_DiffSh, u, 4, NRD_RESOURCE_TRANSIENT )
@@ -99,7 +110,7 @@ NRD_OUTPUTS_START
         NRD_OUTPUT( RWTexture2D, REBLUR_FAST_TYPE, gOut_SpecFast, u, 2, NRD_RESOURCE_TRANSIENT )
         NRD_OUTPUT( RWTexture2D, float, gOut_SpecHitDistForTracking, u, 3, NRD_RESOURCE_PERMANENT )
         #if( NRD_MODE != NRD_MODE_OCCLUSION )
-            NRD_OUTPUT( RWTexture2D, uint, gOut_Data2, u, 4, NRD_RESOURCE_TRANSIENT )
+            NRD_OUTPUT_DATA2( u, 4 )
         #endif
         #if( NRD_MODE == NRD_MODE_SH )
             NRD_OUTPUT( RWTexture2D, REBLUR_SH_TYPE, gOut_SpecSh, u, 5, NRD_RESOURCE_TRANSIENT )

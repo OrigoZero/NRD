@@ -1,3 +1,4 @@
+// This software contains source code provided by NVIDIA Corporation.
 /*
 Copyright (c) 2022, NVIDIA CORPORATION. All rights reserved.
 
@@ -16,13 +17,24 @@ license agreement from NVIDIA CORPORATION is strictly prohibited.
 
 #include "Common.hlsli"
 
-groupshared int s_Sum;
+#ifdef NRD_WGSL
+    // WGSL atomics are typed; Slang's Atomic<int> lowers to atomic<i32>
+    groupshared Atomic<int> s_Sum;
+    #define S_SUM_STORE( x ) s_Sum.store( x )
+    #define S_SUM_ADD( x ) s_Sum.add( x )
+    #define S_SUM_LOAD s_Sum.load()
+#else
+    groupshared int s_Sum;
+    #define S_SUM_STORE( x ) s_Sum = x
+    #define S_SUM_ADD( x ) InterlockedAdd( s_Sum, x )
+    #define S_SUM_LOAD s_Sum
+#endif
 
 [numthreads( 8, 4, 1 )]
 NRD_EXPORT void NRD_CS_MAIN( uint2 threadPos : SV_GroupThreadID, uint2 tilePos : SV_GroupID, uint threadIndex : SV_GroupIndex )
 {
     if( threadIndex == 0 )
-        s_Sum = 0;
+        S_SUM_STORE( 0 );
 
     GroupMemoryBarrierWithGroupSync();
 
@@ -43,13 +55,13 @@ NRD_EXPORT void NRD_CS_MAIN( uint2 threadPos : SV_GroupThreadID, uint2 tilePos :
         }
     }
 
-    InterlockedAdd( s_Sum, sum );
+    S_SUM_ADD( sum );
 
     GroupMemoryBarrierWithGroupSync();
 
     if( threadIndex == 0 )
     {
-        float isSky = s_Sum == 256 ? 1.0 : 0.0;
+        float isSky = S_SUM_LOAD == 256 ? 1.0 : 0.0;
 
         NRD_SURFACE( gOut_Tiles, tilePos ) = isSky;
     }

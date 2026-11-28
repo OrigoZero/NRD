@@ -1,3 +1,4 @@
+// This software contains source code provided by NVIDIA Corporation.
 /*
 Copyright (c) 2022, NVIDIA CORPORATION. All rights reserved.
 
@@ -349,7 +350,7 @@ NRD_EXPORT void NRD_CS_MAIN( NRD_CS_MAIN_ARGS )
         float smbSpecHistoryConfidence = smbFootprintQuality;
         if( gHasHistoryConfidence != 0 && NRD_SUPPORTS_HISTORY_CONFIDENCE == 1 )
         {
-            float confidence = saturate( gIn_SpecConfidence.SampleLevel( gLinearClamp, smbPixelUv, 0 ) );
+            float confidence = saturate( NRD_SAMPLE_LINEAR( gIn_SpecConfidence, smbPixelUv ) );
             smbSpecHistoryConfidence = min( smbSpecHistoryConfidence, confidence );
         }
         smbSpecAccumSpeed *= lerp( smbSpecHistoryConfidence, 1.0, 1.0 / ( 1.0 + smbSpecAccumSpeed ) );
@@ -435,7 +436,7 @@ NRD_EXPORT void NRD_CS_MAIN( NRD_CS_MAIN_ARGS )
             {
                 float2 uvScaled = ClampUvToViewport( motionUvHigh ) + float2( NRD_PIXEL_POS( gIn_ViewZ, int2( 0, 0 ) ) ) * gResourceSizeInv;
 
-                float zHigh = UnpackViewZ( gIn_ViewZ.SampleLevel( gLinearClamp, uvScaled, 0 ) );
+                float zHigh = UnpackViewZ( NRD_SAMPLE_LINEAR( gIn_ViewZ, uvScaled ) );
                 float3 xHigh = Geometry::ReconstructViewPosition( motionUvHigh, gFrustum, zHigh, gOrthoMode );
                 xHigh = Geometry::RotateVector( gViewToWorld, xHigh );
 
@@ -581,7 +582,7 @@ NRD_EXPORT void NRD_CS_MAIN( NRD_CS_MAIN_ARGS )
             float vmbSpecHistoryConfidence = vmbFootprintQuality;
             if( gHasHistoryConfidence != 0 && NRD_SUPPORTS_HISTORY_CONFIDENCE == 1 )
             {
-                float confidence = saturate( gIn_SpecConfidence.SampleLevel( gLinearClamp, vmbPixelUv, 0 ) );
+                float confidence = saturate( NRD_SAMPLE_LINEAR( gIn_SpecConfidence, vmbPixelUv ) );
                 vmbSpecHistoryConfidence = min( vmbSpecHistoryConfidence, confidence );
             }
             vmbSpecAccumSpeed *= lerp( vmbSpecHistoryConfidence, 1.0, 1.0 / ( 1.0 + vmbSpecAccumSpeed ) );
@@ -622,7 +623,7 @@ NRD_EXPORT void NRD_CS_MAIN( NRD_CS_MAIN_ARGS )
         float parallaxWeight;
         {
             // TODO: unprotected filtering if "outputRectOrigin" != 0
-            float hitDistForTrackingPrev = gPrev_SpecHitDistForTracking.SampleLevel( gLinearClamp, vmbPixelUv * gResolutionScalePrev + float2( NRD_PIXEL_POS( gPrev_SpecHitDistForTracking, int2( 0, 0 ) ) ) * gResourceSizeInvPrev, 0 );
+            float hitDistForTrackingPrev = NRD_SAMPLE_LINEAR( gPrev_SpecHitDistForTracking, vmbPixelUv * gResolutionScalePrev + float2( NRD_PIXEL_POS( gPrev_SpecHitDistForTracking, int2( 0, 0 ) ) ) * gResourceSizeInvPrev );
             float3 XvirtualPrev = GetXvirtual( hitDistForTrackingPrev, curvature, X, Xprev, N, V, roughness );
 
             float2 vmbPixelUvPrev = Geometry::GetScreenUv( gWorldToClipPrev, XvirtualPrev );
@@ -888,7 +889,7 @@ NRD_EXPORT void NRD_CS_MAIN( NRD_CS_MAIN_ARGS )
     #if( NRD_MODE != NRD_MODE_OCCLUSION )
         // TODO: "PackData2" can be inlined into the code ( right after a variable gets ready for use ) to utilize the only
         // one "uint" for the intermediate storage. But it looks like the compiler does good job by rearranging the code for us
-        NRD_SURFACE( gOut_Data2, pixelPos ) = PackData2( fbits, curvature, virtualHistoryAmount, smbAllowCatRom );
+        DATA2_STORE( pixelPos, PackData2( fbits, curvature, virtualHistoryAmount, smbAllowCatRom ) );
     #endif
 
     // Diffuse
@@ -897,7 +898,7 @@ NRD_EXPORT void NRD_CS_MAIN( NRD_CS_MAIN_ARGS )
         float diffHistoryConfidence = smbFootprintQuality;
         if( gHasHistoryConfidence != 0 && NRD_SUPPORTS_HISTORY_CONFIDENCE == 1 )
         {
-            float confidence = saturate( gIn_DiffConfidence.SampleLevel( gLinearClamp, smbPixelUv, 0 ) );
+            float confidence = saturate( NRD_SAMPLE_LINEAR( gIn_DiffConfidence, smbPixelUv ) );
             diffHistoryConfidence = min( diffHistoryConfidence, confidence );
         }
         diffAccumSpeed *= lerp( diffHistoryConfidence, 1.0, 1.0 / ( 1.0 + diffAccumSpeed ) );
