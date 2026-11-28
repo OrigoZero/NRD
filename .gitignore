@@ -15,3 +15,7 @@ _Shaders/
 _NRD_SDK/
 _NRI_SDK/
 NRDConfig.hlsli
+
+# Zero fork build output
+/target/
+/Zero/plugin/target/
