@@ -1,0 +1,5 @@
+# This software contains source code provided by NVIDIA Corporation.
+# The MathLib checkout the Zero build and the shader generator use: OrigoZero/MathLib, branch zero.
+repository=https://github.com/OrigoZero/MathLib
+branch=zero
+commit=f8a21ea27028f34864f725f65b260a9384d75acb

@@ -14,7 +14,19 @@ license agreement from NVIDIA CORPORATION is strictly prohibited.
 
 #include "StdAllocator.h"
 
-#include "ShaderMake/ShaderBlob.h"
+#if NRD_EMBEDS_DXBC_SHADERS || NRD_EMBEDS_DXIL_SHADERS || NRD_EMBEDS_SPIRV_SHADERS
+#    include "ShaderMake/ShaderBlob.h"
+#else
+// This software contains source code provided by NVIDIA Corporation.
+// A build that embeds no shader bytecode needs only the name and value of a shader define, which is all
+// "ShaderMake::ShaderConstant" holds in ShaderMake's header.
+namespace ShaderMake {
+struct ShaderConstant {
+    const char* name;
+    const char* value;
+};
+} // namespace ShaderMake
+#endif
 #include "Timer.h"
 #include "ml.h"
 #include "ml.hlsli"
