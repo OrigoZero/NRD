@@ -1,3 +1,4 @@
+// This software contains source code provided by NVIDIA Corporation.
 /*
 Copyright (c) 2022, NVIDIA CORPORATION. All rights reserved.
 
@@ -629,11 +630,11 @@ IMPORTANT:
 */
 #define _BicubicFilterNoCornersWithFallbackToBilinearFilterWithCustomWeights_Color( color, tex ) \
     /* Sampling */ \
-    color = tex.SampleLevel( gLinearClamp, uv01.xy, 0 ) * w.x; \
-    color += tex.SampleLevel( gLinearClamp, uv01.zw, 0 ) * w.y; \
-    color += tex.SampleLevel( gLinearClamp, uv23.xy, 0 ) * w.z; \
-    color += tex.SampleLevel( gLinearClamp, uv23.zw, 0 ) * w.w; \
-    color += tex.SampleLevel( gLinearClamp, uv4, 0 ) * w4; \
+    color = NRD_SAMPLE_LINEAR( tex, uv01.xy ) * w.x; \
+    color += NRD_SAMPLE_LINEAR( tex, uv01.zw ) * w.y; \
+    color += NRD_SAMPLE_LINEAR( tex, uv23.xy ) * w.z; \
+    color += NRD_SAMPLE_LINEAR( tex, uv23.zw ) * w.w; \
+    color += NRD_SAMPLE_LINEAR( tex, uv4 ) * w4; \
     /* Normalize similarly to "Filtering::ApplyBilinearCustomWeights()" */ \
     color = sum < 0.0001 ? 0 : color / sum;
 
