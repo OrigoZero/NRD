@@ -98,3 +98,24 @@ lists them in `STORAGE_FORMATS` for the engine change to take or refuse.
 - The front-end passes (`Zero_FrontEnd_*`) read `@scene.depth` through a `texture_depth` binding and `@scene.material`
   through `sample: uint`. They take the engine's perceptual roughness as NRD's linear roughness without squaring it:
   `NRD_ROUGHNESS_ENCODING_LINEAR` stores `sqrt(alpha)`, which is the perceptual roughness.
+
+## The planner (REBLUR_SPECULAR, 1280x720; `Zero/plugin/shim/test_shim.cpp`)
+
+- **Resolution independence.** The dispatch lists, resource roles and grid rules at 1280x720 and 1920x1080 are identical; only
+  the constant bytes and the group counts differ. One plan per (denoiser, settings) serves every size.
+- **Even and odd frames.** The two frames dispatch the same 7 passes. Two pairs of permanent textures swap (textures 5 and 6, the stabilized
+  luminance, and 7 and 8, the hit distance NRD tracks, all `r32f`), and the odd frame is the even frame under that swap. Everything else reads and writes the same textures on every frame.
+- **Reset.** A frame that restarts accumulation dispatches 17 clears (the same clears as the first frame) and then the
+  same 7 passes, and **every pass changes only its constants**. The reset frame of the plan is therefore the steady frame with the clears in front, and nothing
+  needs a zero-group grid.
+
+  | Pass | A reset changes |
+  |---|---|
+  | Classify tiles, Pre-pass, Temporal accumulation, History fix, Blur, Post-blur, Temporal stabilization | constants only |
+
+- **Per-frame fields.** 89 of the 224 words of each constant block change from frame to frame (the matrices and everything
+  derived from them, jitter, the frame index and the rotators it drives, the time step and the frame-rate scales it drives,
+  the sizes). A walk of 12 frames of a moving camera, a random jitter and a varying time step changes 3402 words; every one lies
+  in a reported field, and every reported word changed in at least one of the nine perturbations that found the fields.
+- **Same answer on WebAssembly.** The same sources built for wasm32 (MathLib on SIMD128 through SIMDe) answer the plans
+  and the constant bytes of 8 synthetic frames byte for byte as the native build does (7 requests, `Zero/plugin/tests`).

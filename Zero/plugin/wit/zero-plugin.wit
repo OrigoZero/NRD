@@ -1,0 +1,676 @@
+package zero:plugin@0.6.0;
+
+// ── Shared types ──────────────────────────────────────────────────────────────
+
+interface types {
+    use zero-handles.{handle-slot};
+
+    /// Log severity level.
+    enum log-level { trace, debug, info, warn, error }
+
+    /// Describes one argument of a method the plugin offers.
+    record arg-descriptor {
+        name: string,
+        arg-type: string,
+        description: string,
+        optional: bool,
+    }
+
+    /// Describes what a method the plugin offers answers.
+    record return-descriptor {
+        return-type: string,
+        description: string,
+    }
+
+    /// Describes one method the plugin offers. The engine reads `name`;
+    /// the other fields are text for people and are not parsed.
+    record method-descriptor {
+        name: string,
+        signature: string,
+        description: string,
+        args: list<arg-descriptor>,
+        returns: option<return-descriptor>,
+    }
+
+    /// The plugin's one namespace: its name comes back in every `plugin-call`.
+    record namespace-descriptor {
+        name: string,
+        methods: list<method-descriptor>,
+    }
+
+    /// What the plugin is, and the one namespace it offers.
+    record plugin-manifest {
+        name: string,
+        version: string,
+        description: string,
+        namespaces: list<namespace-descriptor>,
+    }
+
+    /// Bytes that travel beside a call's or an answer's JSON rather than
+    /// inside it. `pointer` (an RFC 6901 JSON pointer, `""` for the whole
+    /// value) names where in the JSON they belong, and that place holds
+    /// `null`. A Luau `buffer` crosses as one of these, and one in an answer
+    /// arrives in Luau as a `buffer`.
+    record byte-slot {
+        pointer: string,
+        bytes: list<u8>,
+    }
+
+    /// A call from code in a world to one of the plugin's methods.
+    record plugin-call {
+        namespace: string,
+        method: string,
+        /// A JSON array, one entry per argument, in order; `[]` for none.
+        args-json: string,
+        /// The arguments' bytes, each at its place in `args-json`: `/0` is
+        /// the first argument, `/1/data` the `data` field of the second.
+        byte-slots: list<byte-slot>,
+        /// The handles the call passes, each at its place in `args-json`,
+        /// which holds `null` there, as a byte slot's place does.
+        handle-slots: list<handle-slot>,
+    }
+
+    /// The answer to a call.
+    record plugin-result {
+        /// One JSON value, which the caller receives as a value.
+        value-json: string,
+        /// Bytes the answer carries, each at its place in `value-json`, which
+        /// holds `null` there: `""` when the whole answer is bytes.
+        byte-slots: list<byte-slot>,
+        /// If set, the call is refused with this message, and the caller's
+        /// `await` raises it; `value-json` is then ignored.
+        error: option<string>,
+    }
+
+    /// An event the plugin raises for whoever listens to it.
+    record outbound-event {
+        namespace: string,
+        event-type: string,
+        /// JSON-encoded event payload.
+        payload-json: string,
+    }
+
+    /// Batch of outbound events returned from a tick.
+    record tick-result {
+        events: list<outbound-event>,
+    }
+}
+
+// ── Zero imports (provided by the engine to plugins) ──────────────────────────
+// Async functions allow the plugin to await real I/O performed by the host.
+
+/// Handles a script passes a plugin in a call: the only way a plugin in a
+/// world reaches the VFS or the world's entities. Each carries exactly what the script that made it
+/// could do, fixed when it was made. A plugin cannot make one, name a path,
+/// or widen one, and may keep one across calls.
+interface zero-handles {
+    /// Reads one asset's bytes.
+    resource reader {
+        /// The asset's size in bytes. Errs when the asset is gone.
+        size: async func() -> result<u64, string>;
+        /// Up to `len` bytes from `offset`: fewer at the end, none past it.
+        /// Errs when the asset is gone (removed, or replaced by another
+        /// asset at its path), never answering another asset's bytes.
+        read: async func(offset: u64, len: u32) -> result<list<u8>, string>;
+    }
+
+    /// One entry of a folder a `dir-reader` answers.
+    record dir-entry {
+        /// The entry's name, within the folder listed.
+        name: string,
+        is-dir: bool,
+        /// The file's size in bytes; 0 for a folder.
+        size: u64,
+    }
+
+    /// Reads one folder, and everything under it: a model's weights and its
+    /// configuration, say. Every path it is given is relative to the folder
+    /// and cannot leave it: no `..`, no leading `/`, no drive, no `\`.
+    resource dir-reader {
+        /// The entries of the folder at `path` (`""` for the folder itself).
+        entries: async func(path: string) -> result<list<dir-entry>, string>;
+        /// A reader of the file at `path`.
+        open: async func(path: string) -> result<reader, string>;
+    }
+
+    /// Writes one file, from empty, up to the size the script allowed.
+    resource byte-sink {
+        /// Appends `bytes`. A write that would pass the limit errs and writes
+        /// nothing of itself.
+        write: async func(bytes: list<u8>) -> result<_, string>;
+        /// Finishes the file. Later writes err.
+        close: async func() -> result<_, string>;
+    }
+
+    /// Makes files under one folder, in subfolders too, within the limits
+    /// the script set: how many files, how many bytes in all, which
+    /// extensions.
+    resource dir-sink {
+        /// A sink for a new file at `path`, relative to the folder
+        /// (`frames/001.png`). A path that would leave the folder (`..`, a
+        /// leading `/`, a drive, a `\`), or a file whose extension the
+        /// script did not allow, is refused.
+        create: async func(path: string) -> result<byte-sink, string>;
+    }
+
+    /// One entity a write left as it was, and why: its component is locked,
+    /// another peer owns it, or it is outside a build the script has open.
+    record skipped-entity {
+        /// Its place in the binding, from 0.
+        index: u32,
+        why: string,
+    }
+
+    /// What a write to an entity binding did.
+    record entities-written {
+        /// How many entities it wrote.
+        written: u32,
+        /// The ones it left as they were.
+        skipped: list<skipped-entity>,
+    }
+
+    /// Entities a script bound and passed: their fields, read and written as
+    /// packed floats, in binding order. A plugin never learns an entity's id.
+    /// A number field is one float per entity, a vec3 three, a quat four.
+    resource entity-binding {
+        /// How many entities the binding holds. Errs once the script has
+        /// destroyed the binding.
+        len: async func() -> result<u32, string>;
+        /// `component.field` of every entity, packed: a snapshot taken at the
+        /// frame point after the call.
+        read: async func(component: string, field: string) -> result<list<f32>, string>;
+        /// Set `component.field` of every entity from `values`, packed as
+        /// `read` answers it. Applied at the frame point, before skinning,
+        /// through the rules a script's own bulk write answers to. `values` of
+        /// the wrong length is refused whole.
+        write: async func(component: string, field: string, values: list<f32>) -> result<entities-written, string>;
+    }
+
+    /// A GPU buffer a script created and passed: 32-bit floats, however the
+    /// script typed them (a vec3 buffer of n is 3n floats). A plugin never
+    /// learns the buffer's name, and names buffers to nothing: it holds them.
+    resource gpu-buffer {
+        /// How many floats it holds. Errs once the script destroyed it.
+        len: async func() -> result<u32, string>;
+        /// Put `values` at float `offset`. Queued at the frame point, after
+        /// everything this plugin and the engine queued before it, so a
+        /// dispatch asked for after this write sees it. A write past the end
+        /// is refused whole.
+        write: async func(offset: u32, values: list<f32>) -> result<_, string>;
+        /// `len` floats from `offset`, as the GPU holds them once everything
+        /// queued before the read has run. Answers when the GPU delivers them,
+        /// a frame or more later. A read past the end is refused whole.
+        read: async func(offset: u32, len: u32) -> result<list<f32>, string>;
+    }
+
+    /// A texture's size and format.
+    record texture-shape {
+        width: u32,
+        height: u32,
+        /// 1 for a 2D texture.
+        depth: u32,
+        /// The format as scripts spell it: `r32f`, `rgba16f`, `rgba32f`, `rgba8`...
+        format: string,
+    }
+
+    /// A GPU texture a script created and passed. A plugin never learns the
+    /// texture's name, and names textures to nothing: it holds them. Once the
+    /// script destroys the texture every call errs, even when a texture is
+    /// made again under the same name.
+    resource gpu-texture {
+        /// Its size and format.
+        shape: async func() -> result<texture-shape, string>;
+        /// Every texel's channels (1 for an `r` format, 4 for `rgba`), x
+        /// fastest, then y, then z. Queued at the frame point, after
+        /// everything queued before it. Only a 3D texture is written: a 2D
+        /// storage texture is filled by a dispatch. A count that does not
+        /// fill the texture exactly is refused whole.
+        write: async func(values: list<f32>) -> result<_, string>;
+        /// Every texel's channels as floats, as the GPU holds them once
+        /// everything queued before the read has run. Answers when the GPU
+        /// delivers them, a frame or more later. A 3D texture of a float
+        /// format only; an `rgba8` texture holds bytes and is refused.
+        read: async func() -> result<list<f32>, string>;
+    }
+
+    /// One resource a dispatch binds: a GPU buffer or a GPU texture.
+    variant shader-binding {
+        buffer(borrow<gpu-buffer>),
+        texture(borrow<gpu-texture>),
+    }
+
+    /// A compute shader a script passed.
+    resource compute-shader {
+        /// Run the shader over `x` by `y` by `z` workgroups, with `buffers`
+        /// bound to its storage bindings in the order its `bindings.yaml`
+        /// declares them. Queued at the frame point, after every write asked
+        /// for before it. The wrong number of buffers, a buffer the script
+        /// destroyed, or a zero dimension is refused and nothing is
+        /// dispatched.
+        dispatch: async func(buffers: list<borrow<gpu-buffer>>, x: u32, y: u32, z: u32) -> result<_, string>;
+        /// Run the shader over `x` by `y` by `z` workgroups with `bindings`
+        /// bound to its bindings in the order its `bindings.yaml` declares
+        /// them: a buffer where it binds a buffer, a 3D texture where it binds
+        /// a 3D texture (sampled or storage), a 2D storage texture where it
+        /// binds one. The wrong number, a resource of the wrong kind, one the
+        /// script destroyed, or a zero dimension is refused and nothing is
+        /// dispatched.
+        dispatch-with: async func(bindings: list<shader-binding>, x: u32, y: u32, z: u32) -> result<_, string>;
+    }
+
+    /// One handle a call passes.
+    variant handle {
+        reader(reader),
+        dir-reader(dir-reader),
+        byte-sink(byte-sink),
+        dir-sink(dir-sink),
+        entities(entity-binding),
+        gpu-buffer(gpu-buffer),
+        compute-shader(compute-shader),
+        gpu-texture(gpu-texture),
+    }
+
+    /// A handle and its place in the call's `args-json` (an RFC 6901 JSON
+    /// pointer), which holds `null`.
+    record handle-slot {
+        pointer: string,
+        handle: handle,
+    }
+}
+
+/// Logging — write messages to the engine's log output.
+interface zero-log {
+    use types.{log-level};
+
+    /// Log a message at the given severity level.
+    /// The engine prefixes the plugin name automatically.
+    log: func(level: log-level, message: string);
+}
+
+/// MCP tool access — list and call tools registered in the engine.
+interface zero-tools {
+    /// List all MCP tools available in the engine.
+    /// Returns a JSON array of tool definitions.
+    list-tools: async func() -> result<string, string>;
+
+    /// Call an MCP tool by name with JSON-encoded arguments.
+    /// Returns the JSON-encoded tool result, `{"isError": bool, "content": ...}`.
+    /// A successful result holding a picture carries `content` as MCP content
+    /// blocks: each picture an `image` block (`data`, `mimeType`) and the rest
+    /// of the value, if any, a `text` block, the answer the engine's MCP
+    /// endpoint gives the same call. Any other result carries the value the
+    /// tool returned.
+    call-tool: async func(name: string, args-json: string) -> result<string, string>;
+}
+
+/// Per-plugin persistent key-value storage.
+interface zero-storage {
+    /// Get a value by key. Returns none if the key doesn't exist.
+    get: async func(key: string) -> option<string>;
+
+    /// Set a value for a key. Overwrites any existing value.
+    set: async func(key: string, value: string);
+
+    /// Delete a key. No-op if the key doesn't exist.
+    delete: async func(key: string);
+
+    /// List all keys, optionally filtered by a prefix.
+    list-keys: async func(prefix: option<string>) -> list<string>;
+}
+
+/// LLM completions — the engine manages provider configuration
+/// (API keys, model, endpoint) from CLI flags.
+interface zero-llm {
+    /// Send a non-streaming chat completion request.
+    /// messages-json: JSON array of {role, content} messages.
+    /// tools-json: optional JSON array of tool definitions for function calling.
+    /// Returns JSON response with the model's reply.
+    complete: async func(messages-json: string, tools-json: option<string>) -> result<string, string>;
+
+    /// Start a streaming chat completion. Returns a stream handle (u64).
+    complete-stream: async func(messages-json: string, tools-json: option<string>) -> result<u64, string>;
+
+    /// Poll a streaming completion for the next event.
+    /// Returns a JSON event string, or none when the stream is finished.
+    /// Event types: text-delta, thinking-delta, tool-use-start, tool-result, done, error.
+    poll-stream: async func(handle: u64) -> result<option<string>, string>;
+
+    /// Cancel a streaming completion and release resources.
+    cancel-stream: async func(handle: u64);
+}
+
+/// Virtual filesystem access — read and write files in Zero's VFS.
+interface zero-vfs {
+    /// Read a UTF-8 text file from Zero's VFS.
+    /// Errors on invalid UTF-8. For binary assets use `read-file-bytes`.
+    /// Path format: /files/foo.txt, /SCENE_SETTINGS, etc.
+    read-file: async func(path: string) -> result<string, string>;
+
+    /// Read a file from Zero's VFS as raw bytes. Use for binary
+    /// assets (audio files, MIDI files, images, etc.) — `read-file`
+    /// errors on non-UTF-8 input.
+    read-file-bytes: async func(path: string) -> result<list<u8>, string>;
+
+    /// Write a file to Zero's VFS.
+    write-file: async func(path: string, content: string) -> result<_, string>;
+
+    /// Write raw bytes to a file in Zero's VFS. Use for binary assets
+    /// (parsed voxel grids, generated textures, etc.) — `write-file`
+    /// requires valid UTF-8 input.
+    write-file-bytes: async func(path: string, content: list<u8>) -> result<_, string>;
+
+    /// List directory contents in the VFS.
+    list-dir: async func(path: string) -> result<list<string>, string>;
+
+    /// Check if a path exists in the VFS.
+    exists: async func(path: string) -> bool;
+
+    /// Delete a file from the VFS.
+    delete-file: async func(path: string) -> result<_, string>;
+}
+
+/// Audio output streams — push generated PCM samples to the engine's
+/// audio backend.
+///
+/// The plugin opens a stream<f32> that the host reads and mixes into the
+/// engine's output. Backpressure is automatic: when the
+/// host's ring buffer is full the plugin's `writer.write(...)` await
+/// blocks (no frame drops; if the plugin spins without yielding it
+/// stalls its own tick — chosen explicitly over silent glitching).
+///
+/// In v1 the plugin must open the stream at the device's native sample
+/// rate (call `get-output-config` first). Mismatched rates fail loudly
+/// with a clear error rather than pitch-shift silently: the host does not
+/// resample.
+///
+/// Per-plugin stream cap is enforced host-side at 32 (rejected with
+/// `too-many-streams`).
+interface zero-audio {
+    /// Channel layout the plugin pushes samples in.
+    enum channel-layout { mono, stereo }
+
+    /// Snapshot of the host's audio output device.
+    record output-config {
+        sample-rate: u32,
+        channels: u8,
+    }
+
+    /// Configuration for a new playback stream.
+    record stream-config {
+        /// Rate of the pushed frames, 4000 to 192000 Hz. The host reads them
+        /// at its output rate; a stream at `output-config.sample-rate` is
+        /// read without resampling.
+        sample-rate: u32,
+        channel-layout: channel-layout,
+        /// `none` → host picks (~200 ms worth at the output rate).
+        ring-capacity-frames: option<u32>,
+    }
+
+    /// Returns the host's output device config, or an error if no
+    /// audio backend is available.
+    get-output-config: async func() -> result<output-config, string>;
+
+    /// Open a playback stream. The plugin creates the stream pair
+    /// locally with `wit_bindgen::stream::<f32>::new()` and passes the
+    /// readable end here. The host reads interleaved frames from it and
+    /// mixes them into the engine's output. Returns a u64 control handle.
+    ///
+    /// Stream starts paused — write a burst, then call `resume` to
+    /// avoid an immediate underrun.
+    open-stream: async func(
+        config: stream-config,
+        samples: stream<f32>,
+    ) -> result<u64, string>;
+
+    /// Close and release a stream. Idempotent.
+    close-stream: async func(handle: u64);
+
+    pause: async func(handle: u64);
+    resume: async func(handle: u64);
+
+    /// Drop everything currently in the host ring buffer. Useful before
+    /// a hard restart of synthesis (seek / song change). Samples pushed
+    /// between this call and the next mix are also dropped.
+    flush: async func(handle: u64);
+
+    /// Master gain on this stream. `0.0` silent, `1.0` unity, `>1.0`
+    /// amplifies (the final mix is clamped).
+    set-volume: async func(handle: u64, volume: f32);
+
+    /// Total frames the host has consumed since the stream was opened.
+    /// Plugins use this to align timing against actual playback.
+    frames-played: async func(handle: u64) -> u64;
+
+    /// True if the host detected a buffer underrun since the last call
+    /// (filled silence). Resets the flag.
+    take-underrun-flag: async func(handle: u64) -> bool;
+}
+
+/// HTTPS requests to the hosts the plugin's package declares.
+interface zero-http {
+    record header { name: string, value: string }
+
+    record request {
+        method: string,
+        /// Absolute `https://` URL. The host must be one `plugin.yaml` declares.
+        url: string,
+        headers: list<header>,
+        body: list<u8>,
+        /// Abandon the request when its response head, or any later body chunk, takes longer
+        /// than this many milliseconds to arrive; none = host default (120 000).
+        timeout-ms: option<u32>,
+    }
+
+    record response-head {
+        status: u16,
+        headers: list<header>,
+    }
+
+    variant http-error {
+        /// The URL's host is not declared in `plugin.yaml`, or the scheme is not https.
+        not-allowed(string),
+        /// The request could not be formed (bad URL, bad header name or value).
+        invalid-request(string),
+        timeout,
+        /// DNS, TCP or TLS failure. The message names no header or body content.
+        connect(string),
+        other(string),
+    }
+
+    /// Send a request. Resolves when the response head arrives. The body is read
+    /// with `read-body` using the returned handle.
+    send: async func(req: request) -> result<tuple<u64, response-head>, http-error>;
+
+    /// The next chunk of the response body, as it arrives; none when the body ended.
+    read-body: async func(handle: u64) -> result<option<list<u8>>, http-error>;
+
+    /// Release a response and abandon any unread body. Idempotent.
+    close: async func(handle: u64);
+}
+
+/// Calls a ZeroMind service offering on behalf of this plugin, as a stream.
+///
+/// The engine fixes the URL (the signed-in deployment's `/v1/services/invoke`)
+/// and attaches the caller's identity itself: the plugin names an offering and
+/// a logical endpoint, and never holds a credential or a URL. The identity is
+/// the agent endpoint's bearer when the engine published one, so the call is
+/// attributed to the agent and billed to its person; otherwise it is the
+/// person's own session. With neither the call is refused and nothing is sent.
+///
+/// A stream is read the way a `zero-http` response is: `invoke-stream`
+/// resolves when the response head arrives, `read-body` yields the body one
+/// chunk at a time, and `close` releases the stream.
+interface zero-services {
+    record invoke-request {
+        /// The offering to call, e.g. `origozero/llm`.
+        offering: string,
+        /// The logical endpoint of that offering.
+        endpoint: string,
+        /// The JSON request body for the offering's endpoint.
+        body: string,
+        /// Unique per call: a reused key on a streamed call is refused.
+        idempotency-key: string,
+        /// The longest wait for the response head and for each later chunk;
+        /// 0 = the engine default (120 000).
+        timeout-ms: u32,
+    }
+
+    record response-head {
+        status: u16,
+        /// The response's Content-Type: `text/event-stream` when it streams,
+        /// otherwise a JSON answer (a refusal) to read whole.
+        content-type: string,
+    }
+
+    variant service-error {
+        /// No caller identity is available (signed out, no session).
+        unauthenticated,
+        /// The engine has no ZeroMind deployment to call.
+        no-gateway,
+        /// The request could not be formed or the transport failed. The text
+        /// never carries a header, a body, a token or a URL.
+        transport(string),
+        timeout,
+        /// This plugin already holds as many open streams as it may.
+        busy,
+    }
+
+    /// Start a streamed call. Resolves when the response head arrives, with
+    /// the stream's handle and the head.
+    invoke-stream: async func(req: invoke-request) -> result<tuple<u64, response-head>, service-error>;
+
+    /// The next chunk of the stream's body, as it arrives; none when it ended.
+    read-body: async func(handle: u64) -> result<option<list<u8>>, service-error>;
+
+    /// Release a stream and abandon any unread body. Idempotent.
+    close: async func(handle: u64);
+}
+
+// ── Plugin exports (implemented by the plugin) ───────────────────────────────
+
+interface plugin {
+    use types.{plugin-manifest, plugin-call, plugin-result, tick-result};
+
+    /// What the plugin is and the methods it offers. Called once, when it
+    /// loads. A plugin declares exactly one namespace.
+    manifest: async func() -> plugin-manifest;
+
+    /// Called once, after `manifest`. `config-json` is a JSON object
+    /// describing the engine the plugin runs in, for a plugin that runs an
+    /// agent (`orientation`, `identity`: text); a plugin with no use
+    /// for it ignores it. An error stops the load with that message.
+    init: async func(config-json: string) -> result<_, string>;
+
+    /// Run one of the methods the plugin's `plugin.yaml` lists. Calls may
+    /// overlap each other, and a tick, while one of them awaits.
+    call: async func(request: plugin-call) -> plugin-result;
+
+    /// Called one at a time, with the seconds since the last one: about
+    /// every 16 ms (60 times a second), in the editor and in play, until the
+    /// plugin calls `zero-ticks.on-demand`, and from then on when it asks
+    /// with `zero-ticks.tick-in`. Return the events to raise. Return quickly.
+    tick: async func(delta-secs: f32) -> tick-result;
+
+    /// Called once, before the plugin is replaced or stopped.
+    shutdown: async func();
+}
+
+/// The person's ZeroMind session, read from the host when it is needed.
+///
+/// Deliberately not handed over at `init`. Plugins load before the engine
+/// authenticates, so at `init` there is no session to give; and the JWT
+/// rotates roughly every fifteen minutes, so a token handed over once would
+/// be dead long before the editor was closed. Asking for it per request
+/// answers both.
+///
+/// It also keeps the token out of Luau: no plugin method carries it, so
+/// nothing a script can call can read it back.
+///
+/// `none` means the engine has no live session. A plugin must report that as
+/// "not signed in" rather than guess around it.
+interface zero-session {
+    /// One header of an agent endpoint.
+    record endpoint-header { name: string, value: string }
+
+    /// Where an in-engine agent sends its tool calls, and who it says it is.
+    record endpoint {
+        /// The MCP endpoint, e.g. `https://api.origozero.ai/mcp`.
+        url: string,
+        /// The headers every call carries: the bot bearer, the engine session,
+        /// the world, and the harness name.
+        headers: list<endpoint-header>,
+    }
+
+    /// The bearer token for ZeroMind requests, or `none` when there is no
+    /// live session.
+    zeromind-token: func() -> option<string>;
+
+    /// Where ZeroMind lives for this session, taken from the token's own
+    /// issuer claim so the origin and the token can never disagree.
+    zeromind-origin: func() -> option<string>;
+
+    /// The MCP endpoint and identity a plugin's agent acts through - the same
+    /// descriptor `agents.spec` puts on a claude-code, codex or cursor
+    /// process, for an agent that is a component and has no process to put it
+    /// on.
+    ///
+    /// The bearer it carries is the operator's bot account: on a native
+    /// engine the machine's linked install secret, and on a browser engine
+    /// the agent credential ZeroMind mints for the signed-in person's bot
+    /// from the sign-in the page booted the engine with. ZeroMind resolves
+    /// either to a principal with `is_agent` and the bot's `parent_user`, so
+    /// what the agent does is attributed to the bot and ceilinged by the bot's
+    /// own grant. The engine
+    /// session and world headers make the call a BOUND session, which is what
+    /// stops a world reading unclaimed while an agent works in it - and what
+    /// takes `world.connect` and its siblings off the tool list, because
+    /// choosing a world is the operator's, not the agent's. The
+    /// `x-zeromind-locale` header names the locale the engine has chosen
+    /// when it is asked, as on every request the engine sends ZeroMind on
+    /// the person's behalf.
+    ///
+    /// Read per call, like the two above and for the same reason: the session
+    /// header changes with every world bind, so a value taken once at `init`
+    /// is aimed at a world the person has already left.
+    ///
+    /// `none` means this engine has no credential for an agent - it is
+    /// offline, unlinked, signed out, or holding no bridge session yet. A
+    /// plugin must report that and stop. There is deliberately no unattributed
+    /// channel to fall back to.
+    agent-endpoint: func() -> option<endpoint>;
+}
+
+/// When the plugin's `tick` runs.
+///
+/// A plugin is ticked about every 16 ms until it calls `on-demand`. From then
+/// on it is ticked only when it asks: each `tick-in` asks for one tick, and a
+/// plugin with nothing asked for is not ticked at all, so its thread sleeps
+/// and costs the device nothing. A plugin that keeps work on a clock (a
+/// timeout, a retry, a poll) asks for the tick that work is next due at, and
+/// one that has events to raise asks for a tick to return them from.
+interface zero-ticks {
+    /// Tick this plugin only when `tick-in` asks for a tick, from now on.
+    on-demand: func();
+
+    /// Run `tick` once, `ms` milliseconds from now at the latest; `0` asks for
+    /// the next tick there can be. The earliest tick asked for is the one
+    /// kept, and two ticks are never closer together than 16 ms.
+    tick-in: func(ms: u32);
+}
+
+// ── World definition ──────────────────────────────────────────────────────────
+
+world zero-plugin {
+    import zero-handles;
+    import zero-log;
+    import zero-tools;
+    import zero-storage;
+    import zero-llm;
+    import zero-vfs;
+    import zero-audio;
+    import zero-http;
+    import zero-session;
+    import zero-services;
+    import zero-ticks;
+    export plugin;
+}

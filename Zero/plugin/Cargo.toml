@@ -1,0 +1,19 @@
+# This software contains source code provided by NVIDIA Corporation.
+
+[package]
+name = "nrd-planner"
+version = "0.1.0"
+edition = "2024"
+description = "NRD's library as a Zero plugin: the plan of a denoiser as data"
+license-file = "../../LICENSE.txt"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+serde_json = "1"
+wit-bindgen = { version = "0.54", default-features = false, features = ["async", "macros"] }
+
+[build-dependencies]
+cc = "1"

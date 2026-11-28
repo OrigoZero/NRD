@@ -1,0 +1,11 @@
+# The plugin.yaml of the nrd plugin asset (Zero/plugin/README.md)
+profiles:
+  - editor
+  - runtime
+storage: none
+events: private
+memory: 32MiB
+exposed:
+  - name: plan
+  - name: referenceConstants
+  - name: describe
