@@ -4,6 +4,18 @@
 
 ![Title](Images/Title.jpg)
 
+# ZERO FORK
+
+This software contains source code provided by NVIDIA Corporation.
+
+This repository is OrigoZero's public fork of [NVIDIA-RTX/NRD](https://github.com/NVIDIA-RTX/NRD), used by the [Zero engine](https://github.com/OrigoZero/zero) for its NRD denoiser integration. It is distributed under the [NVIDIA RTX SDKs LICENSE](LICENSE.txt), the license of the upstream repository.
+
+Branches:
+- `master` is upstream's mainline and nothing else. No commit of ours lands on it; it is kept level with upstream.
+- `zero` is an upstream release tag with our commits on top (this branch is based on `v4.18.0`). Changes reach it as pull requests, merged by rebase. Taking an upstream release is a rebase of `zero` onto the new tag, keeping the previous `zero` as `zero-pre-<version>`.
+
+Every file on this branch that derives from NRD's source carries the notice above at its top. The Zero fork runs no GitHub Actions: it is built and checked on the developer's machine.
+
 # OVERVIEW
 
 *NVIDIA Real-Time Denoisers (NRD)* is an API-agnostic, spatio-temporal library designed for high-quality denoising of noisy signals, focusing primarily on (but not limited to) 1 path/pixel path tracing. Engineered to handle both static and dynamic lighting, *NRD* utilizes per-pixel G-buffer guides (normal, roughness, viewZ and motion vector) to resolve noise on opaque surfaces. *NRD* is used in 15+ *AAA* game titles and *ProVis* applications, like: [*Autodesk Aurora*](https://github.com/Autodesk/Aurora), [*Enscape*](https://blog.chaos.com/revolutionizing-real-time-rendering-nvidia-denoisers) and [*Lumion*](https://community.lumion.com/index.php?threads/lumion-r-d-preview-nrd-for-ray-tracing.4726/). Its modern "SH" mode achieves quality comparable with *DLSS-RR*, offering a powerful, non-AI alternative that holds its own in an AI-dominated world.
