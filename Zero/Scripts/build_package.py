@@ -454,13 +454,25 @@ def transform(program, wgsl, refl, nrd_version, fork_rev):
         "storageTextures": sum(1 for e in bindings if e["kind"] == "storage2d"),
         "samplers": sum(1 for e in bindings if e["kind"] == "sampler"),
         "storageBuffers": sum(1 for e in bindings if e["kind"] == "buffer") + (1 if constants else 0),
-        "constantFields": [{"name": unsuffix_field(f["name"]), "offset": f["binding"]["offset"], "size": f["binding"]["size"]} for f in constants["fields"]] if constants else [],
+        "constantFields": [{"name": unsuffix_field(f["name"]), "offset": f["binding"]["offset"], "size": f["binding"]["size"], "type": describe_type(f["type"])} for f in constants["fields"]] if constants else [],
     }
     return shader, yaml, info
 
 
 def unsuffix_field(name):
     return name
+
+
+def describe_type(t):
+    """The type of a constant as the planner's frame fields are read: float32, vec4<float32>, mat4x4<float32>."""
+    kind = t["kind"]
+    if kind == "scalar":
+        return t["scalarType"]
+    if kind == "vector":
+        return f"vec{t['elementCount']}<{t['elementType']['scalarType']}>"
+    if kind == "matrix":
+        return f"mat{t['rowCount']}x{t['columnCount']}<{t['elementType']['scalarType']}>"
+    raise SystemExit(f"unsupported constant type {kind}")
 
 
 # --- the constants window ---------------------------------------------------------------------------------------------

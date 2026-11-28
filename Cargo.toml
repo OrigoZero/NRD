@@ -1,0 +1,12 @@
+# This software contains source code provided by NVIDIA Corporation.
+#
+# The cargo workspace of the Zero fork: the planner plugin (Zero/plugin). NRD itself builds with CMake.
+[workspace]
+members = ["Zero/plugin"]
+resolver = "3"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
