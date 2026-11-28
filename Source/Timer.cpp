@@ -1,10 +1,11 @@
+// This software contains source code provided by NVIDIA Corporation.
 #include "Timer.h"
 
 #include <math.h>
 
 #if defined(_WIN32)
 #    include <windows.h>
-#elif defined(__linux__) || defined(__SCE__) || defined(__APPLE__)
+#elif defined(__linux__) || defined(__SCE__) || defined(__APPLE__) || defined(__wasi__)
 #    include <time.h>
 #    ifdef USE_MONOTONIC_TIMER
 constexpr clockid_t CLOCKID = CLOCK_MONOTONIC;
@@ -23,7 +24,7 @@ inline uint64_t _GetTicks() {
     uint64_t ticks;
     QueryPerformanceCounter((LARGE_INTEGER*)&ticks);
     return ticks;
-#elif defined(__linux__) || defined(__SCE__) || defined(__APPLE__)
+#elif defined(__linux__) || defined(__SCE__) || defined(__APPLE__) || defined(__wasi__)
     struct timespec spec;
     clock_gettime(CLOCKID, &spec);
     return uint64_t(spec.tv_sec) * 1000000000ull + spec.tv_nsec;
@@ -36,7 +37,7 @@ nrd::Timer::Timer() {
     QueryPerformanceFrequency((LARGE_INTEGER*)&ticksPerSecond);
 
     m_InvTicksPerMs = 1000.0 / ticksPerSecond;
-#elif defined(__linux__) || defined(__SCE__) || defined(__APPLE__)
+#elif defined(__linux__) || defined(__SCE__) || defined(__APPLE__) || defined(__wasi__)
     m_InvTicksPerMs = 1.0 / 1000000.0;
 #endif
 

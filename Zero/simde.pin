@@ -1,0 +1,7 @@
+# This software contains source code provided by NVIDIA Corporation.
+# SIMDe, which MathLib uses to run its SSE code on WebAssembly SIMD128 (a build for wasm32 needs it; MIT licence, header only).
+repository=https://github.com/simd-everywhere/simde
+release=v0.8.2
+asset=simde-amalgamated-0.8.2.tar.xz
+sha256=59068edc3420e75c5ff85ecfd80a77196fb3a151227a666cc20abb313a5360bf
+# The archive holds one directory; ZERO_SIMDE_DIR is a directory that holds it renamed to "simde".
