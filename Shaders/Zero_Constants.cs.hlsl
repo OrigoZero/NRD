@@ -13,7 +13,8 @@
 //   gViewState   the state buffer of a history target: x = 1 when the view has a previous render, y = renders in a row
 //   gData        word 0: the number of map entries; word 1: 1 when the denoiser restarts; words 2..7: the settings-derived
 //                scalars ( stabilization strength, max accumulated frames, max fast accumulated frames, disocclusion threshold,
-//                its alternate, split screen ); word 8: the number of grid entries; from word 16: the map, ( destination word,
+//                its alternate, split screen ); word 8: the number of grid entries; word 9: the pixels on a side per texel
+//                of the view the denoiser works at ( 1 at the view's own size ); from word 16: the map, ( destination word,
 //                source word ) pairs, then the grid entries, ( destination word, downsample, threads x, threads y ) each
 //   gSizeRef     a texture of the view's size ( the scene depth )
 //   gStatePrev   what this pass wrote for the view's previous render: the smoothed time step and the previous jitter
@@ -95,6 +96,7 @@ NRD_OUTPUT( RWTexture2D, float4, gStateOut, u, 1, NRD_RESOURCE_OUT )
 #define ZD_DISOCCLUSION_THRESHOLD_ALTERNATE 6
 #define ZD_SPLIT_SCREEN 7
 #define ZD_GRID_COUNT 8
+#define ZD_TEXEL_SCALE 9
 #define ZD_MAP 16
 
 groupshared uint gWords[ ZW_SOURCE_WORDS ];
@@ -304,7 +306,8 @@ void Compute( uint2 size )
     Mat4 viewToClipPrev = MakeMat4( gFrameView[ 12 ], gFrameView[ 13 ], gFrameView[ 14 ], gFrameView[ 15 ] );
 
     // The sub-pixel offset the render carries along the image axes ( x right, y down ), and the one of the render before
-    float2 jitter = float2( gFrameView[ 16 ].z, -gFrameView[ 16 ].w );
+    // The jitter in the pixels of the view the denoiser works at
+    float2 jitter = float2( gFrameView[ 16 ].z, -gFrameView[ 16 ].w ) / float( max( gData[ ZD_TEXEL_SCALE ], 1u ) );
     float2 jitterPrev = isReset ? jitter : statePrev.yz;
 
     // The time step in milliseconds, the smoothed one, and the frame-rate scales
@@ -443,8 +446,11 @@ void main( uint3 threadId : SV_GroupThreadID )
 
     GroupMemoryBarrierWithGroupSync();
 
+    // The rect of the denoiser is the view's size at the size the denoiser works at
+    uint texelScale = max( gData[ ZD_TEXEL_SCALE ], 1u );
+
     if( threadId.x == 0 )
-        Compute( uint2( w, h ) );
+        Compute( uint2( ( w + texelScale - 1u ) / texelScale, ( h + texelScale - 1u ) / texelScale ) );
 
     GroupMemoryBarrierWithGroupSync();
 
