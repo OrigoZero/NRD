@@ -28,7 +28,10 @@ revision it was generated from.
   (`TEXTURE` or `STORAGE_TEXTURE`) and register, which is how a dispatch's resources (in the order NRD states them)
   reach their slots.
 - **Constants.** NRD's constant buffer is a window into one storage buffer of 32-bit words: the shader reads its block
-  from `zero_constants` starting at the word `ZERO_CB_BASE`, a `specialize` entry of kind `source`.
+  from `zero_constants` starting at the word `ZERO_CB_BASE`, a constant of the shader: the program's slot of
+  `CONSTANT_SLOT_WORDS` (256) words in the buffer, which the manifest states as `constantsBase`.
+- **Per-frame words.** `Zero_Constants` (`Shaders/Zero_Constants.cs.hlsl`) writes the words of each block that change from
+  frame to frame, on the GPU, for each view; see `Zero/AUDIT.md`. Its binding names are the HLSL names with `_0`.
 - **Formats.** Every storage texture is write-only and has the format of the resource NRD binds at that register,
   mapped onto a WebGPU-core storage format (`Zero/AUDIT.md` lists the mapping). `read_write` appears only on `r32uint`.
 - **Profile.** The HLSL changes the WebGPU-core profile makes are guarded by `NRD_WGSL` and described in
