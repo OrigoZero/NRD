@@ -119,3 +119,20 @@ lists them in `STORAGE_FORMATS` for the engine change to take or refuse.
   in a reported field, and every reported word changed in at least one of the nine perturbations that found the fields.
 - **Same answer on WebAssembly.** The same sources built for wasm32 (MathLib on SIMD128 through SIMDe) answer the plans
   and the constant bytes of 8 synthetic frames byte for byte as the native build does (7 requests, `Zero/plugin/tests`).
+
+## The constants pass (`Zero_Constants`)
+
+`Zero/Shaders/Zero_Constants.cs.hlsl` computes, for the view being drawn, the words of NRD's constant blocks that change
+from frame to frame (the planner reports them as `frameFields`): the matrices camera-relative as NRD builds them (including
+its left-handed conversion and the frustum), the jitter and the previous jitter, the Weyl rotators, the frame-rate scales and
+NRD's smoothed time step, the frame index, the sizes, the reset words, and the depth coefficients the front-end passes read. It
+reads the engine's `@frame.view`, `@frame.clock` and a history target's state buffer, keeps the smoothed time step and the
+previous jitter in a one-texel `rgba32f` target of its own per view, and writes through a map of (destination word, source
+word) pairs, so one pass fills every block of the plan.
+
+- **Budget of the pass:** 5 storage buffers (`@frame.view`, `@frame.clock`, the state buffer, the settings and the map, the
+  constants), 1 depth texture, 1 sampled texture, 1 storage texture; 64 threads in one workgroup, 260 words of workgroup memory.
+- **Which projections:** perspective projections of either handedness and either depth direction, as NRD's own conversion
+  reads them. An orthographic projection sets the ortho word and the frustum NRD derives; it is not covered by a test.
+- **What the settings state:** the plan's `constantsParams` hold the stabilization strength, the accumulated frame counts, the
+  disocclusion thresholds and the split screen the words that depend on the reset flag take on a frame that continues.
