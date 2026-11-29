@@ -111,6 +111,10 @@ USER_FORMATS = {
     "OUT_VALIDATION": "R32_UINT",
 }
 
+# Words of the constants buffer each program owns: a program's constant block starts at its slot times this. The buffer is
+# the one the denoiser binds to every pass; a plan puts each dispatch's block at its program's slot.
+CONSTANT_SLOT_WORDS = 256
+
 # The first register a texture declared with it stands for a storage register (Zero_WGSL.hlsli)
 READ_ONLY_OUTPUT_BASE = 100
 # The resource NRD binds at an input a pass does not read (Source/Reblur.cpp, REBLUR_DUMMY)
@@ -122,7 +126,7 @@ SIGNAL_TAGS = {"NRD_SIGNAL_DIFF": "Diff", "NRD_SIGNAL_SPEC": "Spec", "NRD_SIGNAL
 MODE_TAGS = {"NRD_MODE_RADIANCE": "", "NRD_MODE_SH": "Sh", "NRD_MODE_OCCLUSION": "Occ", "NRD_MODE_DO": "Do"}
 
 SAMPLERS = {
-    "gNearestClamp": {"filter": "nearest", "address": "clamp"},
+    "gNearestClamp": {"filter": "nearest", "mipmap": "nearest", "address": "clamp"},
     "gLinearClamp": {"filter": "linear", "address": "clamp"},
 }
 
@@ -132,6 +136,9 @@ EXTRA_PROGRAMS = [
     {"file": "Zero_FrontEnd_PackViewZ.cs.hlsl", "storage": {0: "r32float"}},
     {"file": "Zero_FrontEnd_PackNormalRoughness.cs.hlsl", "storage": {0: "rgba16float"}},
     {"file": "Zero_FrontEnd_PackRadianceHitDist.cs.hlsl", "storage": {0: "rgba16float"}},
+    {"file": "Zero_BackEnd_UnpackRadiance.cs.hlsl", "storage": {0: "rgba16float"}},
+    # The per-frame part of NRD's constant blocks, computed on the GPU for the view being drawn
+    {"file": "Zero_Constants.cs.hlsl", "storage": {1: "rgba32float"}},
 ]
 
 # What each NRD pass does, in the words its asset's README uses
@@ -147,9 +154,11 @@ PASS_SUMMARIES = {
     "SplitScreen": "Shows the noisy input beside the denoised output for comparison.",
     "Validation": "Draws the debug overlay that shows how the denoiser classified each pixel.",
     "Clear": "Writes zero into every texel of the target.",
+    "Constants": "Computes, on the GPU and for the view being drawn, the words of NRD's constant blocks that change from frame to frame: the matrices, the jitter, the rotators, the frustum, the frame-rate scales, the frame index, the sizes and the reset words, and the coefficients that the front-end passes read.",
     "PackViewZ": "Linearizes the scene depth into the view depth input of NRD, with a sky pixel past the denoising range.",
     "PackNormalRoughness": "Packs the world-space normal and perceptual roughness of the g-buffer into the normal and roughness input of NRD.",
-    "PackRadianceHitDist": "Packs a noisy radiance and world hit distance into the radiance and normalized hit distance input of NRD.",
+    "PackRadianceHitDist": "Packs a noisy radiance and the world hit distance of its rays into the radiance and normalized hit distance input of NRD.",
+    "UnpackRadiance": "Turns the radiance and normalized hit distance NRD's REBLUR writes back into linear radiance.",
 }
 
 
@@ -339,13 +348,14 @@ def transform(program, wgsl, refl, nrd_version, fork_rev):
             # A texture the profile keeps in a storage buffer of 32-bit words
             hlsl = unsuffix(var)
             param = refl_by_name[hlsl]
-            if ty.strip() != "array<u32>":
+            element = {"array<u32>": "u32", "array<vec4<f32>>": "vec4<f32>"}.get(ty.strip())
+            if element is None:
                 raise SystemExit(f"{name}: unsupported storage buffer '{rm.group(0)}'")
             index = param["binding"]["index"]
             read_write = "read_write" in storage_class
             is_uav = param["binding"]["kind"] == "unorderedAccess"
             bindings.append({
-                "var": var, "hlsl": hlsl, "kind": "buffer", "element": "u32",
+                "var": var, "hlsl": hlsl, "kind": "buffer", "element": element,
                 "access": "read_write" if read_write else "read",
                 "descriptor": "STORAGE_TEXTURE" if is_uav else "TEXTURE",
                 "register": index - (SHIFT_U if is_uav else SHIFT_T),
@@ -403,7 +413,7 @@ def transform(program, wgsl, refl, nrd_version, fork_rev):
         body = body.rstrip("\n") + "\n"
         # Insert the private variable and the loader before the first function
         first_fn = re.search(r"^(fn |@compute)", body, re.M)
-        insert = f"var<private> {constants['var']} : {constants['type']};\n\n{loader}\n"
+        insert = f"const ZERO_CB_BASE : u32 = {program['slot'] * CONSTANT_SLOT_WORDS}u;\n\nvar<private> {constants['var']} : {constants['type']};\n\n{loader}\n"
         body = body[: first_fn.start()] + insert + body[first_fn.start():]
         # Fill it at the top of main
         mm = re.search(r"(@compute\s*@workgroup_size\(\d+, \d+, \d+\)\s*fn main\([^\n]*\)\s*\n\{\n)", body)
@@ -427,7 +437,7 @@ def transform(program, wgsl, refl, nrd_version, fork_rev):
         lines.append(f"  - {{ name: {cb_buffer}, kind: buffer, access: read, element: u32 }}")
     for e in bindings:
         if e["kind"] == "buffer":
-            lines.append(f"  - {{ name: {e['var']}, kind: buffer, access: {e['access']}, element: u32 }}")
+            lines.append(f"  - {{ name: {e['var']}, kind: buffer, access: {e['access']}, element: {e['element']} }}")
         elif e["kind"] == "texture_depth":
             lines.append(f"  - {{ name: {e['var']}, kind: texture_depth }}")
         elif e["kind"] == "texture2d":
@@ -439,10 +449,9 @@ def transform(program, wgsl, refl, nrd_version, fork_rev):
             lines.append(f"  - {{ name: {e['var']}, kind: storage2d, format: {e['format']}, access: {e['access']} }}")
         else:
             s = e["sampler"]
-            lines.append(f"  - {{ name: {e['var']}, kind: sampler, filter: {s['filter']}, address: {s['address']} }}")
+            mip = f", mipmap: {s['mipmap']}" if "mipmap" in s else ""
+            lines.append(f"  - {{ name: {e['var']}, kind: sampler, filter: {s['filter']}{mip}, address: {s['address']} }}")
     yaml = "bindings:\n" + "\n".join(lines) + "\n"
-    if constants:
-        yaml += "specialize:\n  - { name: ZERO_CB_BASE, kind: source, default: \"0u\" }\n"
     yaml += "params: []\n"
 
     info = {
@@ -537,7 +546,7 @@ def engine_declarations(yaml_text, info):
         idx += 1
     for e in info["bindings"]:
         if e["kind"] == "buffer":
-            decls.append(f"@group(0) @binding({idx}) var<storage, {e['access']}> {e['var']}: array<u32>;")
+            decls.append(f"@group(0) @binding({idx}) var<storage, {e['access']}> {e['var']}: array<{e['element']}>;")
         elif e["kind"] == "texture_depth":
             decls.append(f"@group(0) @binding({idx}) var {e['var']}: texture_depth_2d;")
         elif e["kind"] == "texture2d":
@@ -551,9 +560,8 @@ def engine_declarations(yaml_text, info):
     return "\n".join(decls) + "\n"
 
 
-def full_wgsl(shader, yaml_text, info, cb_base="0u"):
-    text = shader.replace("ZERO_CB_BASE", cb_base)
-    return engine_declarations(yaml_text, info) + "\n" + text
+def full_wgsl(shader, yaml_text, info):
+    return engine_declarations(yaml_text, info) + "\n" + shader
 
 
 def run_naga(naga, wgsl_text, work, name):
@@ -634,6 +642,8 @@ def readme_for(program, info, nrd_version):
     pass_name = file_stem.split("_", 1)[1] if "_" in file_stem else file_stem
     if file_stem.startswith("Zero_FrontEnd_"):
         pass_name = file_stem[len("Zero_FrontEnd_"):]
+    if file_stem.startswith("Zero_BackEnd_"):
+        pass_name = file_stem[len("Zero_BackEnd_"):]
     summary = PASS_SUMMARIES.get(pass_name, PASS_SUMMARIES.get(file_stem, "A pass of NRD's denoiser."))
     sig = SIGNAL_TAGS.get(program["defines"].get("NRD_SIGNAL", ""), "")
     reads = [e["hlsl"] for e in info["bindings"] if e["kind"] == "texture2d"]
@@ -647,7 +657,7 @@ def readme_for(program, info, nrd_version):
         "",
         "It reads " + (", ".join(f"`{r}`" for r in reads) if reads else "no texture") + " and writes "
         + (", ".join(f"`{w}`" for w in writes) if writes else "no texture")
-        + ". The constants are one block of `zero_constants`, selected by `ZERO_CB_BASE`, and the denoiser asset that"
+        + ". The constants are one block of `zero_constants`, at the word `ZERO_CB_BASE`, and the denoiser asset that"
         + " dispatches the pass binds each slot as the plan of the NRD planner plugin states.",
         "",
         f"> {NOTICE}",
@@ -702,6 +712,10 @@ def main():
                 "identifier": extra["file"], "storage": extra["storage"], "pipelines": set(), "denoisers": {"ZERO_FRONT_END"},
                 "dispatchNames": set(), "file": extra["file"], "defines": {}, "name": program_name(extra["file"], {}),
             })
+
+        programs.sort(key=lambda q: q["name"])
+        for slot, q in enumerate(programs):
+            q["slot"] = slot
 
         if out_dir.exists():
             shutil.rmtree(out_dir)
@@ -770,12 +784,11 @@ def main():
                 audit["budgets"].append(f"{p['name']}: {info['sampledTextures']} sampled textures (WebGPU's default is 16 per stage)")
 
             if args.full_out:
-                write_text(Path(args.full_out) / (p["name"] + ".wgsl"), full_wgsl(shader, yaml, info, "0u"))
+                write_text(Path(args.full_out) / (p["name"] + ".wgsl"), full_wgsl(shader, yaml, info))
             if args.naga:
-                for base in ("0u", "64u"):
-                    rc, msg = run_naga(Path(args.naga), full_wgsl(shader, yaml, info, base), work, p["name"] + "_" + base)
-                    if rc != 0:
-                        audit["naga"].append(f"{p['name']} (ZERO_CB_BASE={base}): {msg.strip()[:600]}")
+                rc, msg = run_naga(Path(args.naga), full_wgsl(shader, yaml, info), work, p["name"])
+                if rc != 0:
+                    audit["naga"].append(f"{p['name']}: {msg.strip()[:600]}")
 
             manifest_programs[p["name"]] = {
                 "shader": p["file"],
@@ -784,6 +797,7 @@ def main():
                 "workgroup": info["workgroup"],
                 "constantsSize": info["constantsSize"],
                 "constantsBuffer": info["constantsBuffer"],
+                "constantsBase": p["slot"] * CONSTANT_SLOT_WORDS,
                 "sampledTextures": info["sampledTextures"],
                 "storageTextures": info["storageTextures"],
                 "storageBuffers": info["storageBuffers"],
