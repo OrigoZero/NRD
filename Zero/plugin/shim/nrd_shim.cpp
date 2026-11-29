@@ -824,7 +824,21 @@ void PlanJson(const Plan& p, Json& j, std::vector<uint8_t>& constants) {
     j.raw("]},\n \"pairs\": [");
     for (size_t i = 0; i < p.pairs.size(); i++)
         j.fmt("%s{\"id\": %zu, \"previous\": %u, \"current\": %u}", i ? ", " : "", i, (unsigned)p.pairs[i].previous, (unsigned)p.pairs[i].current);
-    j.raw("],\n \"dispatches\": [");
+    j.raw("],\n");
+    // What the constants pass (Zero/Shaders/Zero_Constants.cs.hlsl) takes from the settings: the words of a block that depend on the
+    // reset flag take these values on a frame that continues, and the thresholds the jitter adds to
+    if (p.request.isReblur) {
+        const nrd::ReblurSettings& rs = p.request.reblur;
+        const float maxAccumulated = (float)std::min(rs.maxAccumulatedFrameNum, nrd::REBLUR_MAX_HISTORY_FRAME_NUM);
+        const float stabilization = (float)rs.maxStabilizedFrameNum / (1.0f + (float)rs.maxStabilizedFrameNum);
+        j.fmt(" \"constantsParams\": {\"stabilizationStrength\": %.9g, \"maxAccumulatedFrameNum\": %.9g, \"maxFastAccumulatedFrameNum\": %.9g, "
+              "\"disocclusionThreshold\": %.9g, \"disocclusionThresholdAlternate\": %.9g, \"splitScreen\": %.9g, "
+              "\"denoisingRange\": %.9g, \"hitDistanceA\": %.9g, \"hitDistanceB\": %.9g, \"hitDistanceC\": %.9g},\n",
+              stabilization, maxAccumulated, (float)rs.maxFastAccumulatedFrameNum, p.request.common.disocclusionThreshold,
+              p.request.common.disocclusionThresholdAlternate, p.request.common.splitScreen, p.request.common.denoisingRange,
+              rs.hitDistanceParameters.A, rs.hitDistanceParameters.B, rs.hitDistanceParameters.C);
+    }
+    j.raw(" \"dispatches\": [");
     for (size_t i = 0; i < p.steadyEven.size(); i++) {
         j.raw(i ? ",\n  " : "\n  ");
         EmitDispatch(p, j, constants, p.steadyEven[i], p.grids[i], p.gridDownsample[i], p.fields[i], false);
