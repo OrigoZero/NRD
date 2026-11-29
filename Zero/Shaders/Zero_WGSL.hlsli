@@ -79,6 +79,40 @@ float4 Zero_SampleLinearClamp( Texture2D<float4> tex, SamplerState smp, float2 u
 
 #define NRD_SAMPLE_LINEAR( tex, uv ) Zero_SampleLinearClamp( tex, gLinearClamp, uv )
 
+// The four texels textureGather returns, read as four loads. A gather pairs its texture with a sampler, and a texture of a
+// format that cannot be filtered (r32float, r32uint) is not paired with a filtering sampler, which is what a compute pass of
+// the engine declares every sampler to be. The texels come in the order of GatherRed: ( i0, j1 ), ( i1, j1 ), ( i1, j0 ),
+// ( i0, j0 ) of the 2x2 footprint around the coordinate, clamped to the edge.
+extension Texture2D<float>
+{
+    float4 ZeroGatherRed( SamplerState smp, float2 uv, int2 offset = int2( 0, 0 ) )
+    {
+        uint width, height;
+        this.GetDimensions( width, height );
+        int2 hi = int2( width, height ) - 1;
+        int2 b = int2( floor( uv * float2( width, height ) - 0.5 ) ) + offset;
+        int2 p0 = clamp( b, 0, hi );
+        int2 p1 = clamp( b + 1, 0, hi );
+        return float4( this.Load( int3( p0.x, p1.y, 0 ) ), this.Load( int3( p1.x, p1.y, 0 ) ), this.Load( int3( p1.x, p0.y, 0 ) ), this.Load( int3( p0.x, p0.y, 0 ) ) );
+    }
+}
+
+extension Texture2D<uint>
+{
+    uint4 ZeroGatherRed( SamplerState smp, float2 uv, int2 offset = int2( 0, 0 ) )
+    {
+        uint width, height;
+        this.GetDimensions( width, height );
+        int2 hi = int2( width, height ) - 1;
+        int2 b = int2( floor( uv * float2( width, height ) - 0.5 ) ) + offset;
+        int2 p0 = clamp( b, 0, hi );
+        int2 p1 = clamp( b + 1, 0, hi );
+        return uint4( this.Load( int3( p0.x, p1.y, 0 ) ), this.Load( int3( p1.x, p1.y, 0 ) ), this.Load( int3( p1.x, p0.y, 0 ) ), this.Load( int3( p0.x, p0.y, 0 ) ) );
+    }
+}
+
+#define GatherRed ZeroGatherRed
+
 // Four unorm8 channels in one 32-bit word, the layout of rgba8unorm
 uint Zero_PackRgba8( float4 v )
 {
