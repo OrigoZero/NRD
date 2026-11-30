@@ -120,6 +120,22 @@ lists them in `STORAGE_FORMATS` for the engine change to take or refuse.
 - **Same answer on WebAssembly.** The same sources built for wasm32 (MathLib on SIMD128 through SIMDe) answer the plans
   and the constant bytes of 8 synthetic frames byte for byte as the native build does (7 requests, `Zero/plugin/tests`).
 
+## REBLUR_DIFFUSE
+
+The generator, the planner and the constants pass take REBLUR_DIFFUSE as they take REBLUR_SPECULAR; the generator is run with both names and writes one
+set of programs (32 for the two, 22 for either alone; a program's constant slot follows the order of the set, so a set holds the slots of its own list).
+
+- **Programs.** Ten programs carry the `Diff` signal tag (Blur, HistoryFix, HitDistReconstruction in its two modes, PostBlur in its two permutations, PrePass,
+  SplitScreen, TemporalAccumulation, TemporalStabilization); `REBLUR_ClassifyTiles`, `REBLUR_Validation`, the clears and the Zero programs serve both. Every
+  program passes naga and Tint, every constant block is the size of NRD's C++ struct, and a second run writes the same bytes (`check_package.py`).
+- **The plan** (1280x720; `test_shim REBLUR_DIFFUSE`, 62 checks). 7 steady dispatches (the specular plan's, less the hit distance NRD tracks), 14 clears at first
+  use, one history pair (textures 5 and 6, the stabilized luminance, `r32f`) and 7 permanent and 5 transient textures (specular: 9 and 6). The odd frame is the
+  even frame under the swap of that pair, a reset changes only constants in every pass, and 623 words of the 7 blocks are per-frame fields, covering every
+  word that changed over the 12-frame walk.
+- **The resources a caller gives.** `IN_MV`, `IN_NORMAL_ROUGHNESS`, `IN_VIEWZ` and `IN_DIFF_RADIANCE_HITDIST`; the result is `OUT_DIFF_RADIANCE_HITDIST`. The
+  radiance pack writes the first of those from a signal and the world distance its light travelled; with `gDiffuse` set it normalizes that distance at roughness 1,
+  the roughness REBLUR_DIFFUSE decodes it with, so the surface's own roughness does not move it.
+
 ## The constants pass (`Zero_Constants`)
 
 `Zero/Shaders/Zero_Constants.cs.hlsl` computes, for the view being drawn, the words of NRD's constant blocks that change

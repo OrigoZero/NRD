@@ -11,7 +11,7 @@ What the Zero fork of NRD (OrigoZero/NRD, branch `zero`) adds to the SDK. The SD
 |---|---|
 | The library as a static archive and the `nrd_dump` tool | `cmake -S Zero -B <build dir> -G Ninja -DZERO_MATHLIB_DIR=<MathLib checkout>` and `cmake --build <build dir>` |
 | The planner plugin (`nrd.plugin`) and its tests | `Zero/plugin/README.md` |
-| The `computeShader` assets | `python Zero/Scripts/build_package.py --nrd . --mathlib <MathLib> --slang <slangc> --dump <nrd_dump> --out <dir> [--naga <naga>] REBLUR_SPECULAR` |
+| The `computeShader` assets | `python Zero/Scripts/build_package.py --nrd . --mathlib <MathLib> --slang <slangc> --dump <nrd_dump> --out <dir> [--naga <naga>] REBLUR_SPECULAR [REBLUR_DIFFUSE]` |
 | The checks of the output | `python Zero/Scripts/check_package.py ...` (same arguments, plus `--work <dir>`), then `node Zero/Scripts/tint_check.mjs <dir of full modules>` |
 
 The MathLib checkout is the commit `Zero/mathlib.pin` names. The shaders are compiled by Slang 2026.22.1.
