@@ -138,6 +138,8 @@ EXTRA_PROGRAMS = [
     {"file": "Zero_FrontEnd_PackRadianceHitDist.cs.hlsl", "storage": {0: "rgba16float"}},
     {"file": "Zero_FrontEnd_PackMotion.cs.hlsl", "storage": {0: "rgba16float"}},
     {"file": "Zero_BackEnd_UnpackRadiance.cs.hlsl", "storage": {0: "rgba16float"}},
+    {"file": "Zero_FrontEnd_PackPenumbra.cs.hlsl", "storage": {0: "r32float"}},
+    {"file": "Zero_BackEnd_UnpackShadow.cs.hlsl", "storage": {0: "rgba16float"}},
     # The per-frame part of NRD's constant blocks, computed on the GPU for the view being drawn
     {"file": "Zero_Constants.cs.hlsl", "storage": {1: "rgba32float"}},
 ]
@@ -161,6 +163,18 @@ PASS_SUMMARIES = {
     "PackMotion": "Packs the motion of the engine's scene channel, at the size the denoiser works at, into the motion input of NRD.",
     "PackRadianceHitDist": "Packs a noisy radiance and the world hit distance of its rays into the radiance and normalized hit distance input of NRD.",
     "UnpackRadiance": "Turns the radiance and normalized hit distance NRD's REBLUR writes back into linear radiance.",
+    "PackPenumbra": "Packs a shadow signal (the visibility of the light along each texel's ray) and the world distance to the occluder it met into the penumbra input of NRD's SIGMA, for a light of the angular radius the constants state.",
+    "UnpackShadow": "Turns the shadow NRD's SIGMA writes back into the visibility of the light, 1 lit and 0 in shadow.",
+}
+
+# What each pass of SIGMA does, where its name is also a pass of REBLUR
+SIGMA_PASS_SUMMARIES = {
+    "ClassifyTiles": "Marks each 16x16 tile of the view as fully lit, fully in shadow, sky or penumbra, with the widest penumbra in it in pixels, so later passes skip a tile with nothing to filter.",
+    "SmoothTiles": "Spreads the classification of each tile over its neighbours, so a penumbra that reaches into a tile is filtered there too.",
+    "Copy": "Copies the denoised shadow and the history length of the frame before into the history this frame's stabilization reads.",
+    "Blur": "Estimates the penumbra around each pixel from the occluder distances near it and blurs the shadow with a radius that follows that penumbra.",
+    "TemporalStabilization": "Reprojects the previous denoised shadow onto this frame and blends it with this frame's, held to the range of the shadow around the pixel.",
+    "SplitScreen": "Shows the noisy input beside the denoised output for comparison.",
 }
 
 
@@ -646,7 +660,8 @@ def readme_for(program, info, nrd_version):
         pass_name = file_stem[len("Zero_FrontEnd_"):]
     if file_stem.startswith("Zero_BackEnd_"):
         pass_name = file_stem[len("Zero_BackEnd_"):]
-    summary = PASS_SUMMARIES.get(pass_name, PASS_SUMMARIES.get(file_stem, "A pass of NRD's denoiser."))
+    summaries = SIGMA_PASS_SUMMARIES if file_stem.startswith("SIGMA_") else PASS_SUMMARIES
+    summary = summaries.get(pass_name, PASS_SUMMARIES.get(file_stem, "A pass of NRD's denoiser."))
     sig = SIGNAL_TAGS.get(program["defines"].get("NRD_SIGNAL", ""), "")
     reads = [e["hlsl"] for e in info["bindings"] if e["kind"] == "texture2d"]
     writes = [e["hlsl"] for e in info["bindings"] if e["kind"] == "storage2d"]
