@@ -18,16 +18,30 @@ license agreement from NVIDIA CORPORATION is strictly prohibited.
 
 #include "SIGMA_Common.hlsli"
 
-groupshared uint s_Mask;
-groupshared uint s_Radius;
+#ifdef NRD_WGSL
+    // WGSL atomics are typed; Slang's Atomic<uint> lowers to atomic<u32>
+    groupshared Atomic<uint> s_Mask;
+    groupshared Atomic<uint> s_Radius;
+    #define S_STORE( a, x ) a.store( x )
+    #define S_ADD( a, x ) a.add( x )
+    #define S_MAX( a, x ) a.max( x )
+    #define S_LOAD( a ) a.load()
+#else
+    groupshared uint s_Mask;
+    groupshared uint s_Radius;
+    #define S_STORE( a, x ) a = x
+    #define S_ADD( a, x ) InterlockedAdd( a, x )
+    #define S_MAX( a, x ) InterlockedMax( a, x )
+    #define S_LOAD( a ) a
+#endif
 
 [numthreads( 8, 4, 1 )]
 NRD_EXPORT void NRD_CS_MAIN( uint2 threadPos : SV_GroupThreadID, uint2 tilePos : SV_GroupID, uint threadIndex : SV_GroupIndex )
 {
     if( threadIndex == 0 )
     {
-        s_Mask = 0;
-        s_Radius = 0;
+        S_STORE( s_Mask, 0 );
+        S_STORE( s_Radius, 0 );
     }
 
     GroupMemoryBarrierWithGroupSync();
@@ -76,20 +90,21 @@ NRD_EXPORT void NRD_CS_MAIN( uint2 threadPos : SV_GroupThreadID, uint2 tilePos :
         }
     }
 
-    InterlockedAdd( s_Mask, mask );
-    InterlockedMax( s_Radius, asuint( maxRadius ) );
+    S_ADD( s_Mask, mask );
+    S_MAX( s_Radius, asuint( maxRadius ) );
 
     GroupMemoryBarrierWithGroupSync();
 
     if( threadIndex == 0 )
     {
-        bool isLit = ( ( s_Mask >> 0 ) & 511 ) == 256;
-        bool isUmbra = ( ( s_Mask >> 9 ) & 511 ) == 256;
-        bool isInf = ( ( s_Mask >> 18 ) & 511 ) == 256;
+        uint maskSum = S_LOAD( s_Mask );
+        bool isLit = ( ( maskSum >> 0 ) & 511 ) == 256;
+        bool isUmbra = ( ( maskSum >> 9 ) & 511 ) == 256;
+        bool isInf = ( ( maskSum >> 18 ) & 511 ) == 256;
 
         float4 result;
         result.x = ( isLit || isUmbra ) ? 0.0 : 1.0;
-        result.y = saturate( asfloat( s_Radius ) / 16.0 );
+        result.y = saturate( asfloat( S_LOAD( s_Radius ) ) / 16.0 );
         result.z = isInf ? 1.0 : 0.0;
         result.w = 0.0;
 
