@@ -214,8 +214,10 @@ static void DumpDenoiser(nrd::Denoiser denoiser, uint16_t width, uint16_t height
         {"validation", nrd::AccumulationMode::CONTINUE, nrd::HitDistanceReconstructionMode::OFF, 50.0f, 63, true},
     };
     const bool isReblur = IsDenoiserOf(name, "REBLUR");
+    const bool isSigma = IsDenoiserOf(name, "SIGMA");
     for (uint32_t f = 0; f < sizeof(frames) / sizeof(frames[0]); f++) {
-        if (!isReblur && f > 3 && f < 8)
+        // SIGMA has no pre-pass and no reconstruction; its frame without the stabilization runs the other post-blur
+        if (!isReblur && f > 3 && f < 8 && !(isSigma && f == 7))
             continue;
         common.frameIndex = f;
         common.accumulationMode = frames[f].mode;
@@ -227,6 +229,12 @@ static void DumpDenoiser(nrd::Denoiser denoiser, uint16_t width, uint16_t height
             reblur.hitDistanceReconstructionMode = frames[f].reconstruction;
             reblur.diffusePrepassBlurRadius = reblur.specularPrepassBlurRadius = frames[f].prepassRadius;
             reblur.maxStabilizedFrameNum = frames[f].maxStabilizedFrameNum;
+            result = nrd::SetDenoiserSettings(*instance, identifier, settings);
+            if (result != nrd::Result::SUCCESS)
+                Fail("SetDenoiserSettings", result);
+        }
+        if (isSigma) {
+            sigma.maxStabilizedFrameNum = frames[f].maxStabilizedFrameNum ? nrd::SigmaSettings().maxStabilizedFrameNum : 0;
             result = nrd::SetDenoiserSettings(*instance, identifier, settings);
             if (result != nrd::Result::SUCCESS)
                 Fail("SetDenoiserSettings", result);

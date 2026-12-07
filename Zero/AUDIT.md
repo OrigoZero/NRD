@@ -136,6 +136,31 @@ set of programs (32 for the two, 22 for either alone; a program's constant slot 
   radiance pack writes the first of those from a signal and the world distance its light travelled; with `gDiffuse` set it normalizes that distance at roughness 1,
   the roughness REBLUR_DIFFUSE decodes it with, so the surface's own roughness does not move it.
 
+## SIGMA_SHADOW
+
+The generator, the planner and the constants pass take SIGMA_SHADOW, NRD's denoiser of the shadow of one light; the generator run with the three names
+writes 41 programs (the seven SIGMA programs and the two Zero passes of the shadow join the 32 of REBLUR, and every slot follows the order of the set).
+
+- **Programs.** `SIGMA_ClassifyTiles`, `SIGMA_SmoothTiles`, `SIGMA_Copy`, `SIGMA_Blur` in its first pass and its post-blur (one program serves both
+  post-blurs: the output with and without the stabilization is an `rgba8` texture either way), `SIGMA_TemporalStabilization` and `SIGMA_SplitScreen`. Every
+  program passes naga, every constant block is the size of NRD's C++ struct (560 bytes for the blurs, 544 for the others), and a second run writes the same bytes.
+- **Atomics.** `SIGMA_ClassifyTiles` gathers a tile's mask with `InterlockedAdd` and its widest penumbra with `InterlockedMax` on `groupshared uint`; the
+  profile declares both `Atomic<uint>`, as it does for REBLUR's tile count.
+- **The plan** (1280x720; `test_shim SIGMA_SHADOW`). 6 steady dispatches (classify, smooth, copy, blur, post-blur, stabilization), 10 clears at first use,
+  no history pair, one permanent texture (the history length, `r32u`) and 8 transient textures (the tiles at a sixteenth of the size). A reset changes only
+  constants in every pass, and 396 words of the 6 blocks are per-frame fields, covering every word that changed over the 12-frame walk.
+- **What carries from frame to frame.** The copy pass reads `OUT_SHADOW_TRANSLUCENCY` and the history length the frame before wrote; the stabilization
+  writes both again. A caller holds both as history targets: the copy reads their previous side and the stabilization writes their current side.
+- **The resources a caller gives.** `IN_MV`, `IN_NORMAL_ROUGHNESS`, `IN_VIEWZ` and `IN_PENUMBRA`; the result is `OUT_SHADOW_TRANSLUCENCY`.
+  `Zero_FrontEnd_PackPenumbra` writes `IN_PENUMBRA` from a shadow signal (the visibility of the light along each texel's ray in red) and a texture of the
+  world distance to the occluder the ray met, for a light whose angular radius has the tangent the block states: a texel whose ray reached the light is lit
+  (`NRD_FP16_MAX`), any other holds `SIGMA_FrontEnd_PackPenumbra` of its distance, 0 at contact and where the surface faces away from the light.
+  `Zero_BackEnd_UnpackShadow` turns the result back into the visibility (`SIGMA_BackEnd_UnpackShadow`) in r, g and b.
+- **The settings.** `planeDistanceSensitivity` and `maxStabilizedFrameNum` reach `SigmaSettings` (both families name them; each request sets its own
+  family's), `lightDirectionX`, `lightDirectionY`, `lightDirectionZ` and `checkerboardMode` are SIGMA's alone. The light direction feeds
+  `gLightDirectionView`, which only the world-space sampling of the blur reads; `SIGMA_USE_SCREEN_SPACE_SAMPLING` is 1, so no program reads it.
+  The plan's `constantsParams` for SIGMA state the stabilization strength, the split screen and the denoising range.
+
 ## The constants pass (`Zero_Constants`)
 
 `Zero/Shaders/Zero_Constants.cs.hlsl` computes, for the view being drawn, the words of NRD's constant blocks that change
@@ -144,7 +169,8 @@ its left-handed conversion and the frustum), the jitter and the previous jitter,
 NRD's smoothed time step, the frame index, the sizes, the reset words, and the depth coefficients the front-end passes read. It
 reads the engine's `@frame.view`, `@frame.clock` and a history target's state buffer, keeps the smoothed time step and the
 previous jitter in a one-texel `rgba32f` target of its own per view, and writes through a map of (destination word, source
-word) pairs, so one pass fills every block of the plan.
+word) pairs, so one pass fills every block of the plan. The source words are REBLUR's shared block (0 to 255), the words the
+front-end passes read (256 to 259) and SIGMA's shared block (from 260): a plan of SIGMA maps a block's word `w` to the source word `260 + w`.
 
 - **Budget of the pass:** 5 storage buffers (`@frame.view`, `@frame.clock`, the state buffer, the settings and the map, the
   constants), 1 depth texture, 1 sampled texture, 1 storage texture; 64 threads in one workgroup, 260 words of workgroup memory.
