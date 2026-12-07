@@ -203,6 +203,15 @@ const SettingDef kReblurSettings[] = {
     ZERO_SET("responsiveMinAccumulatedFrameNum", r.reblur.responsiveAccumulationSettings.minAccumulatedFrameNum = (uint32_t)v),
 };
 
+const SettingDef kSigmaSettings[] = {
+    ZERO_SET("lightDirectionX", r.sigma.lightDirection[0] = (float)v),
+    ZERO_SET("lightDirectionY", r.sigma.lightDirection[1] = (float)v),
+    ZERO_SET("lightDirectionZ", r.sigma.lightDirection[2] = (float)v),
+    ZERO_SET("planeDistanceSensitivity", r.sigma.planeDistanceSensitivity = (float)v),
+    ZERO_SET("maxStabilizedFrameNum", r.sigma.maxStabilizedFrameNum = (uint32_t)v),
+    ZERO_SET("checkerboardMode", r.sigma.checkerboardMode = (nrd::CheckerboardMode)(int)v),
+};
+
 bool ParseRequest(const char* denoiser, uint32_t w, uint32_t h, const char* const* keys, const double* values, size_t n, Request& r, std::string& error) {
     bool found = false;
     for (uint32_t d = 0; d < (uint32_t)nrd::Denoiser::MAX_NUM; d++) {
@@ -233,15 +242,29 @@ bool ParseRequest(const char* denoiser, uint32_t w, uint32_t h, const char* cons
                 d.set(r, values[i]);
                 ok = true;
             }
+        // A key the REBLUR and SIGMA families both name (planeDistanceSensitivity, maxStabilizedFrameNum) sets the
+        // request's own family; a key of another family alone is refused
+        bool known = false;
         for (const SettingDef& d : kReblurSettings)
             if (strcmp(d.key, keys[i]) == 0) {
-                if (!r.isReblur) {
-                    error = std::string("the setting '") + keys[i] + "' belongs to the REBLUR denoisers, not to " + r.name;
-                    return false;
+                known = true;
+                if (r.isReblur) {
+                    d.set(r, values[i]);
+                    ok = true;
                 }
-                d.set(r, values[i]);
-                ok = true;
             }
+        for (const SettingDef& d : kSigmaSettings)
+            if (strcmp(d.key, keys[i]) == 0) {
+                known = true;
+                if (r.isSigma) {
+                    d.set(r, values[i]);
+                    ok = true;
+                }
+            }
+        if (!ok && known) {
+            error = std::string("the setting '") + keys[i] + "' belongs to another denoiser family, not to " + r.name;
+            return false;
+        }
         if (!ok) {
             error = std::string("no setting named '") + keys[i] + "'";
             return false;
@@ -837,6 +860,11 @@ void PlanJson(const Plan& p, Json& j, std::vector<uint8_t>& constants) {
               stabilization, maxAccumulated, (float)rs.maxFastAccumulatedFrameNum, p.request.common.disocclusionThreshold,
               p.request.common.disocclusionThresholdAlternate, p.request.common.splitScreen, p.request.common.denoisingRange,
               rs.hitDistanceParameters.A, rs.hitDistanceParameters.B, rs.hitDistanceParameters.C);
+    } else if (p.request.isSigma) {
+        const nrd::SigmaSettings& ss = p.request.sigma;
+        const float frames = (float)std::min(ss.maxStabilizedFrameNum, nrd::SIGMA_MAX_HISTORY_FRAME_NUM);
+        j.fmt(" \"constantsParams\": {\"stabilizationStrength\": %.9g, \"splitScreen\": %.9g, \"denoisingRange\": %.9g},\n",
+              frames / (1.0f + frames), p.request.common.splitScreen, p.request.common.denoisingRange);
     }
     j.raw(" \"dispatches\": [");
     for (size_t i = 0; i < p.steadyEven.size(); i++) {
@@ -960,6 +988,12 @@ int zero_nrd_describe(ZeroNrdBuffer* json) {
     j.raw("], \"reblur\": [");
     first = true;
     for (const SettingDef& d : kReblurSettings) {
+        j.fmt("%s\"%s\"", first ? "" : ", ", d.key);
+        first = false;
+    }
+    j.raw("], \"sigma\": [");
+    first = true;
+    for (const SettingDef& d : kSigmaSettings) {
         j.fmt("%s\"%s\"", first ? "" : ", ", d.key);
         first = false;
     }

@@ -242,12 +242,45 @@ static void TestErrors() {
     CHECK(!ParseRequest("NOT_A_DENOISER", 1280, 720, nullptr, nullptr, 0, r3, error) && error.find("NOT_A_DENOISER") != std::string::npos, "the unknown denoiser is not named: %s", error.c_str());
 }
 
+// The settings of each denoiser family reach its own settings, and the plan states what the constants pass takes from them
+static void TestSettings(const char* denoiser) {
+    printf("-- %s: the settings of its family and the constants parameters\n", denoiser);
+    std::string error;
+    const bool isSigma = strncmp(denoiser, "SIGMA", 5) == 0;
+    const char* shared[] = {"maxStabilizedFrameNum", "planeDistanceSensitivity"};
+    double sharedValues[] = {3.0, 0.05};
+    Request r;
+    CHECK(ParseRequest(denoiser, 1280, 720, shared, sharedValues, 2, r, error), "the keys both families name are refused: %s", error.c_str());
+    if (isSigma)
+        CHECK(r.sigma.maxStabilizedFrameNum == 3 && r.sigma.planeDistanceSensitivity == 0.05f, "the keys did not reach SIGMA's settings");
+    else
+        CHECK(r.reblur.maxStabilizedFrameNum == 3 && r.reblur.planeDistanceSensitivity == 0.05f, "the keys did not reach REBLUR's settings");
+    const char* other[] = {isSigma ? "maxAccumulatedFrameNum" : "lightDirectionX"};
+    double otherValues[] = {1.0};
+    Request r2;
+    CHECK(!ParseRequest(denoiser, 1280, 720, other, otherValues, 1, r2, error) && error.find(other[0]) != std::string::npos
+              && error.find("another denoiser family") != std::string::npos,
+          "a key of the other family is not refused by name: %s", error.c_str());
+
+    ZeroNrdBuffer json = {}, constants = {}, err = {};
+    const int rc = zero_nrd_plan(denoiser, 1280, 720, shared, sharedValues, 2, &json, &constants, &err);
+    std::string text(json.data ? (const char*)json.data : "", json.len);
+    CHECK(rc == 0, "the plan failed: %.*s", (int)err.len, err.data ? (const char*)err.data : "");
+    // 3 stabilized frames: a strength of 3 / 4
+    CHECK(text.find("\"constantsParams\": {\"stabilizationStrength\": 0.75") != std::string::npos, "the plan states no stabilization strength of 0.75");
+    CHECK(text.find("\"denoisingRange\"") != std::string::npos && text.find("\"splitScreen\"") != std::string::npos, "the plan states no denoising range or split screen");
+    zero_nrd_free(&json);
+    zero_nrd_free(&constants);
+    zero_nrd_free(&err);
+}
+
 int main(int argc, char** argv) {
     const char* denoiser = argc > 1 ? argv[1] : "REBLUR_SPECULAR";
     TestDispatchLists(denoiser);
     TestResolutionIndependence(denoiser);
     TestReset(denoiser);
     TestFrameFields(denoiser);
+    TestSettings(denoiser);
     TestErrors();
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
