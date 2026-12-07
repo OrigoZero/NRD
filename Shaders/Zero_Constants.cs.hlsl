@@ -3,7 +3,7 @@
 // Zero constants pass: the per-frame part of NRD's constant blocks, computed on the GPU for the view being drawn.
 //
 // It is a port of what NRD's library derives from its CommonSettings on every frame ( Source/InstanceImpl.cpp,
-// SetCommonSettings, and AddSharedConstants_Reblur in Source/Reblur.cpp ), so that a denoiser whose passes stand from frame
+// SetCommonSettings, AddSharedConstants_Reblur in Source/Reblur.cpp and AddSharedConstants_Sigma in Source/Sigma.cpp ), so that a denoiser whose passes stand from frame
 // to frame needs neither a call into the library nor a write from the CPU: the matrices, the jitter, the Weyl rotators, the
 // frustum, the frame-rate scales, the frame index, the sizes and the reset words.
 //
@@ -22,9 +22,9 @@
 // the GPU read it from, and gStateOut. A grid entry writes, at its destination word of gArgs, the three workgroup counts
 // ( ceil( ceil( size / downsample ) / threads ) along x and y, and 1 ) of such a dispatch.
 //
-// The source of a map entry is a word of the shared block of NRD's REBLUR constants ( 0 .. 255 ) or one of the words that the
-// front-end passes read: 256 and 257 hold the width and height of the view, 258 and 259 the depth coefficients A and B with
-// viewZ = A / ( depth - B ).
+// The source of a map entry is a word of the shared block of NRD's REBLUR constants ( 0 .. 255 ), one of the words that the
+// front-end passes read ( 256 and 257 hold the width and height of the view, 258 and 259 the depth coefficients A and B with
+// viewZ = A / ( depth - B ) ), or a word of the shared block of NRD's SIGMA constants ( from 260, its word 0 at 260 ).
 
 #include "NRD.hlsli"
 
@@ -80,8 +80,38 @@ NRD_OUTPUT( RWTexture2D, float4, gStateOut, u, 1, NRD_RESOURCE_OUT )
 #define ZW_gIsRectChanged 220
 #define ZW_gResetHistory 221
 
+// The shared block of SIGMA's constants, at ZS_BASE
+#define ZS_gWorldToView 0
+#define ZS_gViewToClip 16
+#define ZS_gWorldToClipPrev 32
+#define ZS_gWorldToViewPrev 48
+#define ZS_gRotator 64
+#define ZS_gRotatorPost 68
+#define ZS_gViewVectorWorld 72
+#define ZS_gFrustum 80
+#define ZS_gFrustumPrev 84
+#define ZS_gCameraDelta 88
+#define ZS_gResourceSizeInv 100
+#define ZS_gResourceSizeInvPrev 102
+#define ZS_gRectSize 104
+#define ZS_gRectSizeInv 106
+#define ZS_gRectSizePrev 108
+#define ZS_gResolutionScale 110
+#define ZS_gRectSizeMinusOne 118
+#define ZS_gTilesSizeMinusOne 120
+#define ZS_gOrthoMode 122
+#define ZS_gUnproject 123
+#define ZS_gStabilizationStrength 126
+#define ZS_gCheckerboardResolveAccumSpeed 127
+#define ZS_gSplitScreen 129
+#define ZS_gMinRectDimMulUnproject 131
+#define ZS_gFrameIndex 133
+#define ZS_gIsRectChanged 134
+#define ZS_WORDS 136
+
 #define ZW_SHARED_WORDS 256
-#define ZW_SOURCE_WORDS 260
+#define ZS_BASE 260
+#define ZW_SOURCE_WORDS ( ZS_BASE + ZS_WORDS )
 #define ZW_RECT_WIDTH 256
 #define ZW_RECT_HEIGHT 257
 #define ZW_DEPTH_A 258
@@ -423,6 +453,37 @@ void Compute( uint2 size )
     PutU( ZW_gFrameIndex, frameIndex );
     PutU( ZW_gIsRectChanged, 0u );
     PutU( ZW_gResetHistory, isReset ? 1u : 0u );
+
+    // The shared block of SIGMA: the same quantities in SIGMA's layout, with the view matrix and the tiles of 16 pixels
+    uint2 tiles = ( size + 15u ) / 16u;
+    PutMat( ZS_BASE + ZS_gWorldToView, worldToView );
+    PutMat( ZS_BASE + ZS_gViewToClip, viewToClip );
+    PutMat( ZS_BASE + ZS_gWorldToClipPrev, worldToClipPrev );
+    PutMat( ZS_BASE + ZS_gWorldToViewPrev, worldToViewPrev );
+    PutF4( ZS_BASE + ZS_gRotator, rotator );
+    PutF4( ZS_BASE + ZS_gRotatorPost, rotatorPost );
+    PutF4( ZS_BASE + ZS_gViewVectorWorld, float4( viewDirection, 0.0 ) );
+    PutF4( ZS_BASE + ZS_gFrustum, projectionNow.frustum );
+    PutF4( ZS_BASE + ZS_gFrustumPrev, projectionPrev.frustum );
+    PutF4( ZS_BASE + ZS_gCameraDelta, float4( translationDelta, 0.0 ) );
+    PutF2( ZS_BASE + ZS_gResourceSizeInv, 1.0 / rect );
+    PutF2( ZS_BASE + ZS_gResourceSizeInvPrev, 1.0 / rect );
+    PutF2( ZS_BASE + ZS_gRectSize, rect );
+    PutF2( ZS_BASE + ZS_gRectSizeInv, 1.0 / rect );
+    PutF2( ZS_BASE + ZS_gRectSizePrev, rect );
+    PutF2( ZS_BASE + ZS_gResolutionScale, float2( 1.0, 1.0 ) );
+    PutU( ZS_BASE + ZS_gRectSizeMinusOne, uint( size.x - 1u ) );
+    PutU( ZS_BASE + ZS_gRectSizeMinusOne + 1, uint( size.y - 1u ) );
+    PutU( ZS_BASE + ZS_gTilesSizeMinusOne, tiles.x - 1u );
+    PutU( ZS_BASE + ZS_gTilesSizeMinusOne + 1, tiles.y - 1u );
+    PutF( ZS_BASE + ZS_gOrthoMode, projectionNow.ortho ? -1.0 : 0.0 );
+    PutF( ZS_BASE + ZS_gUnproject, unproject );
+    PutF( ZS_BASE + ZS_gStabilizationStrength, isReset ? 0.0 : DataF( ZD_STABILIZATION_STRENGTH ) );
+    PutF( ZS_BASE + ZS_gCheckerboardResolveAccumSpeed, checkerboardResolveAccumSpeed );
+    PutF( ZS_BASE + ZS_gSplitScreen, splitScreen );
+    PutF( ZS_BASE + ZS_gMinRectDimMulUnproject, min( rectW, rectH ) * unproject );
+    PutU( ZS_BASE + ZS_gFrameIndex, frameIndex );
+    PutU( ZS_BASE + ZS_gIsRectChanged, 0u );
 
     // The words the front-end passes read: the size of the view and the depth coefficients of its projection
     float4 rawProjection2 = gFrameView[ 6 ];
