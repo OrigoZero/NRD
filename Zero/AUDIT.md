@@ -51,6 +51,7 @@ manifest states every program's counts:
 | `REBLUR_TemporalAccumulation_Spec` | 14 | 4 | 2 | 2 | 896 | 8x16x1 |
 | `REBLUR_TemporalStabilization_Spec` | 8 | 3 | 2 | 1 | 896 | 8x16x1 |
 | `REBLUR_Validation` | 6 | 1 | 2 | 0 | 912 | 16x16x1 |
+| `Zero_FrontEnd_PackNormalFromDepth` | 2 | 1 | 2 | 0 | 16 | 16x16x1 |
 | `Zero_FrontEnd_PackNormalRoughness` | 2 | 1 | 1 | 0 | 16 | 16x16x1 |
 | `Zero_FrontEnd_PackRadianceHitDist` | 3 | 1 | 1 | 0 | 32 | 16x16x1 |
 | `Zero_FrontEnd_PackViewZ` | 1 | 1 | 1 | 0 | 32 | 16x16x1 |

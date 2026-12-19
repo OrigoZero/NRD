@@ -135,6 +135,7 @@ SAMPLERS = {
 EXTRA_PROGRAMS = [
     {"file": "Zero_FrontEnd_PackViewZ.cs.hlsl", "storage": {0: "r32float"}},
     {"file": "Zero_FrontEnd_PackNormalRoughness.cs.hlsl", "storage": {0: "rgba16float"}},
+    {"file": "Zero_FrontEnd_PackNormalFromDepth.cs.hlsl", "storage": {0: "rgba16float"}},
     {"file": "Zero_FrontEnd_PackRadianceHitDist.cs.hlsl", "storage": {0: "rgba16float"}},
     {"file": "Zero_FrontEnd_PackMotion.cs.hlsl", "storage": {0: "rgba16float"}},
     {"file": "Zero_BackEnd_UnpackRadiance.cs.hlsl", "storage": {0: "rgba16float"}},
@@ -160,6 +161,7 @@ PASS_SUMMARIES = {
     "Constants": "Computes, on the GPU and for the view being drawn, the words of NRD's constant blocks that change from frame to frame: the matrices, the jitter, the rotators, the frustum, the frame-rate scales, the frame index, the sizes and the reset words, and the coefficients that the front-end passes read.",
     "PackViewZ": "Linearizes the scene depth into the view depth input of NRD, with a sky pixel past the denoising range.",
     "PackNormalRoughness": "Packs the world-space normal and perceptual roughness of the g-buffer into the normal and roughness input of NRD.",
+    "PackNormalFromDepth": "Packs the world-space normal the depth of the render being drawn states, and the perceptual roughness of the g-buffer, into the normal and roughness input of NRD, for a denoiser that runs before the pass that shades has drawn this render's surfaces.",
     "PackMotion": "Packs the motion of the engine's scene channel, at the size the denoiser works at, into the motion input of NRD.",
     "PackRadianceHitDist": "Packs a noisy radiance and the world hit distance of its rays into the radiance and normalized hit distance input of NRD.",
     "UnpackRadiance": "Turns the radiance and normalized hit distance NRD's REBLUR writes back into linear radiance.",
